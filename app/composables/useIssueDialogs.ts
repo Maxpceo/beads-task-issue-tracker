@@ -260,6 +260,11 @@ export function useIssueDialogs() {
         const issueFromList = filteredIssues.value.find(i => i.id === id)
         if (issueFromList) {
           issuesToCheck.push(issueFromList)
+        } else if (selectedIssue.value && selectedIssue.value.id === id) {
+          issuesToCheck.push(selectedIssue.value)
+        } else {
+          // Last-resort fallback: keep the id visible in the confirmation dialog
+          issuesToCheck.push({ id, title: id } as Issue)
         }
       }
     }
