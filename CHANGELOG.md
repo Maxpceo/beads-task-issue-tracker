@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- **Delete confirmation keeps the issue title** (`beads-task-issue-tracker-8b36`): if loading issue details clears the selection, the dialog still shows the last known title for the matching issue instead of its ID.
+
 - **Pi plan widget closes on a chat question and no longer waits for a magic phrase after plan-review** (`beads-task-issue-tracker-1jbs`): a non-confirm chat question while ready-UI is open dismisses the overlay before the answer and sets `discussionOpen`, so the answer turn does not call `plan_mode_complete` or wait on a button. Execute that returns before the answer is visible does not write `PLAN APPROVED` or dispatch a supervisor. Dirty plan-review still does not set `discussionOpen`; the orchestrator calls `record_plan_review_adjudication` to reopen the buttons. Focused vitest under `tests/extensions/plan-mode.test.ts`.
 
 - **Pi hop close no longer paints a stale grey acceptance matrix** (`beads-task-issue-tracker-32an`): `finalizeVisibleReviewClose` compares the loaded review-workflow runtime hash with the task worktree file before status changes or checks. A mismatch or unreadable file returns `missing-evidence` (orchestrator wake) instead of running the stale suite and marking every acceptance item FAIL. Real grey matrices still stop without a wake. Focused vitest under `tests/extensions/review-workflow.test.ts` and `tests/extensions/plan-mode.test.ts`.
