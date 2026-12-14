@@ -224,7 +224,7 @@ pnpm tauri:build
 The automated gate covers algorithmic regressions in pure logic. SWR cache, IPC roundtrip, and Vue reactivity are **not** visible to it. Before merging a PR that touches `useIssues`, `useBeadsPath`, or any caching layer, run a quick manual check:
 
 1. Start the app: `pnpm tauri:dev`
-2. Connect Tauri MCP (configured per `src-tauri/PI_RULES.md`).
+2. Connect [Tauri MCP](docs/tauri.md#tauri-mcp).
 3. Open Project A with a real `.beads` directory (~100+ issues).
 4. Switch to Project B (different path).
 5. Assess: does the issue list appear **instantly** (< 1s subjective)? If it feels sluggish, check the Debug Panel (`Cmd+Shift+L`) for `[perf:bd_poll_data_cached]` log entries showing IPC timing.
@@ -233,7 +233,7 @@ The automated gate covers algorithmic regressions in pure logic. SWR cache, IPC 
 
 Contributions are welcome! Please feel free to submit issues and pull requests.
 
-Active agent workflow is Pi-native: start from `AGENTS.md` and `.pi/` (skills, agents, rules, and extensions). These files define issue tracking, code review, and branch hygiene for contributors working with Pi agents.
+We track tasks with Beads (`bd`). See [AGENTS.md](AGENTS.md) for development commands, testing, and project conventions.
 
 ## License
 
