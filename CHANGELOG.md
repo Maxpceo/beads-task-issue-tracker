@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.5.1] - 2026-12-14
+
 ### Highlights
 
 - **Resize columns or fit them automatically** — drag a divider or double-click to fit the visible content.
