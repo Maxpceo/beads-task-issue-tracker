@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ColumnConfig } from '~/types/issue'
+import { useTablePreferences } from '~/composables/useIssueTableLayout'
 import { onClickOutside } from '@vueuse/core'
 import {
   Tooltip,
@@ -20,6 +21,14 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const { titleLines, resetWidths } = useTablePreferences()
+const lineOptions = [1, 2, 0] as const
+
+function resetAll() {
+  resetWidths()
+  titleLines.value = 2
+  emit('reset')
+}
 
 const columnLabel = (col: ColumnConfig) => {
   const key = `issues.columns.${col.id}`
@@ -125,7 +134,7 @@ onBeforeUnmount(() => {
     <div
       v-if="isOpen"
       ref="panelRef"
-      class="absolute right-0 top-full mt-1 z-50 w-52 rounded-md border bg-popover text-popover-foreground shadow-md"
+      class="absolute right-0 top-full mt-1 z-50 w-72 max-w-[90vw] max-h-[60vh] overflow-y-auto rounded-md border bg-popover text-popover-foreground shadow-md"
     >
       <div class="px-2 py-1.5">
         <span class="text-xs font-semibold">{{ t('issues.columns.visibleColumns') }}</span>
@@ -156,7 +165,23 @@ onBeforeUnmount(() => {
       </div>
       <div class="h-px bg-border" />
       <div class="p-1">
-        <Button variant="ghost" size="sm" class="w-full text-xs h-7 justify-start" @click="emit('reset')">
+        <fieldset class="px-2 py-1">
+          <legend class="text-xs font-medium">{{ t('issues.columns.titleLines') }}</legend>
+          <div class="flex gap-1">
+            <Button
+              v-for="lines in lineOptions" :key="lines"
+              size="sm" :variant="titleLines === lines ? 'secondary' : 'ghost'"
+              class="h-7 flex-1 text-xs" :aria-pressed="titleLines === lines"
+              @click="titleLines = lines"
+            >
+              {{ lines || t('issues.columns.allLines') }}
+            </Button>
+          </div>
+        </fieldset>
+        <Button variant="ghost" size="sm" class="w-full text-xs h-7 justify-start" @click="resetWidths">
+          {{ t('issues.columns.resetWidths') }}
+        </Button>
+        <Button variant="ghost" size="sm" class="w-full text-xs h-7 justify-start" @click="resetAll">
           {{ t('issues.columns.reset') }}
         </Button>
       </div>
