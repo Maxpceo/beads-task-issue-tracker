@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-14
+
 ### Highlights
 
 - **Focus on work in progress** — use “Only active” to narrow the issue list in one click.
