@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { formatDate, formatTime } from '~/utils/date-format'
+import { formatDate, createIssueDateFormatter, formatTime } from '~/utils/date-format'
 
 describe('formatDate', () => {
   it('formats valid date string in EN locale (contains year and month name)', () => {
@@ -80,5 +80,26 @@ describe('formatTime', () => {
   it('defaults to EN locale when no second argument is provided', () => {
     const result = formatTime('2026-04-19T06:48:00Z')
     expect(result.toLowerCase()).toMatch(/am|pm/)
+  })
+})
+
+describe('createIssueDateFormatter', () => {
+  const now = new Date(2026, 0, 1, 0, 5)
+  const ru = createIssueDateFormatter('ru', now)
+  const en = createIssueDateFormatter('en', now)
+  it('uses the local date across midnight and year boundaries', () => {
+    const input = new Date(2025, 11, 31, 23, 55).toISOString()
+    expect(ru(input)).toEqual({
+      short: 'Вчера, 23:55',
+      full: formatDate(input, 'ru') + ', 23:55',
+    })
+    expect(en(input).short).toMatch(/^Yesterday, 11:55/)
+    expect(ru(now.toISOString()).short).toBe('Сегодня, 00:05')
+  })
+  it('shows the year on older dates and handles missing values', () => {
+    expect(en('2024-08-01T10:00').short).toContain('2024')
+    expect(en('2026-02-01T10:00').short).not.toContain('2026')
+    expect(en('invalid').short).toBe('-')
+    expect(ru(null).full).toBeUndefined()
   })
 })

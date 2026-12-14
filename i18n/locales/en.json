@@ -474,6 +474,11 @@
       "commentCount": "Comments",
       "reset": "Reset to defaults",
       "visibleColumns": "Visible Columns",
+      "resize": "Width of {column}",
+      "resizeHint": "Drag or use the left and right arrows. Double-click or press Enter to fit.",
+      "titleLines": "Title lines",
+      "allLines": "All",
+      "resetWidths": "Reset column widths",
       "settingsLabel": "Column settings"
     },
     "toolbar": {

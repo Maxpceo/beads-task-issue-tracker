@@ -21,7 +21,10 @@ import {
   TooltipTrigger,
 } from '~/components/ui/tooltip'
 import { isIssueBlocked } from '~/utils/issue-helpers'
-import { formatDate, formatTime } from '~/utils/date-format'
+import { useNow } from '@vueuse/core'
+import IssueDate from './IssueDate.vue'
+import { createIssueDateFormatter } from '~/utils/date-format'
+import { useIssueTableLayout } from '~/composables/useIssueTableLayout'
 import { useLocale } from '~/composables/useLocale'
 import { useKeyboardNavigation } from '~/composables/useKeyboardNavigation'
 import { scrollBehavior } from '~/utils/motion'
@@ -267,6 +270,13 @@ const visibleColumns = computed(() =>
   props.columns.filter((col) => col.visible)
 )
 
+const { viewport, layout, titleLines, drag, minWidth, maxWidth, startResize, moveResize, endResize, fit, resizeKey }
+  = useIssueTableLayout(visibleColumns, toRef(props, 'multiSelectMode'))
+const titleClass = computed(() => titleLines.value === 1 ? 'line-clamp-1' : titleLines.value === 2 ? 'line-clamp-2' : 'block')
+const now = useNow({ interval: 30_000 })
+const midnight = computed(() => new Date(now.value).setHours(0, 0, 0, 0))
+const issueDate = computed(() => createIssueDateFormatter(locale.value, new Date(midnight.value)))
+
 // Get short display ID: extract the key suffix (last segment after final hyphen)
 // e.g., "task-issue-tracker-demo-22g" → "22g", "beads-demo-5tg.2" → "5tg.2"
 const getShortId = (id: string) => {
@@ -360,8 +370,12 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
 </script>
 
 <template>
-  <div class="h-full rounded border border-border overflow-auto outline-none" tabindex="0" @keydown="handleKeydown" @click.self="$emit('deselect')">
-    <Table @click.self="$emit('deselect')">
+  <div ref="viewport" class="h-full rounded border border-border overflow-auto outline-none" tabindex="0" @keydown="handleKeydown" @click.self="$emit('deselect')">
+    <Table class="table-fixed" :style="{ width: layout.total + 'px' }" @click.self="$emit('deselect')">
+      <colgroup>
+        <col v-if="multiSelectMode" style="width: 40px">
+        <col v-for="col in visibleColumns" :key="col.id" :style="{ width: layout.sizes[col.id] + 'px' }">
+      </colgroup>
       <TableHeader>
         <TableRow class="bg-secondary/30 hover:bg-secondary/30">
           <TableHead v-if="multiSelectMode" class="w-10 px-2 !py-1.5">
@@ -383,21 +397,22 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
           <TableHead
             v-for="col in visibleColumns"
             :key="col.id"
-            class="font-medium"
+            :data-column="col.id"
+            class="relative font-medium"
             :class="[
               { 'cursor-pointer select-none hover:bg-secondary/50': col.sortable },
               col.id === 'id' ? 'pl-7' : '',
-              col.id === 'pinned' ? 'w-8 !px-1 text-center' : ''
+              col.id === 'pinned' ? '!px-1 text-center' : ''
             ]"
             @click="col.sortable && toggleSort(col.id)"
           >
-            <div class="flex items-center gap-1">
+            <div class="flex items-center gap-1 overflow-hidden [&>svg]:shrink-0">
               <template v-if="col.id === 'pinned'">
                 <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M9 4v6l-2 4h10l-2-4V4" /><line x1="12" y1="16" x2="12" y2="21" /><line x1="8" y1="4" x2="16" y2="4" />
                 </svg>
               </template>
-              <span v-else>{{ columnLabel(col.id, col.label) }}</span>
+              <span v-else class="truncate" :title="columnLabel(col.id, col.label)">{{ columnLabel(col.id, col.label) }}</span>
               <template v-if="col.sortable">
                 <svg
                   v-if="sortColumn === col.id"
@@ -422,6 +437,24 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                 </svg>
               </template>
             </div>
+            <span
+              role="separator" aria-orientation="vertical" tabindex="0"
+              :aria-label="t('issues.columns.resize', { column: columnLabel(col.id, col.label) })"
+              :title="t('issues.columns.resizeHint')"
+              :aria-valuemin="minWidth(col.id)" :aria-valuemax="maxWidth" :aria-valuenow="layout.sizes[col.id]"
+              class="absolute inset-y-0 right-0 flex w-2 cursor-col-resize touch-none select-none items-center justify-end focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring hover:bg-primary/20"
+              :class="{ 'bg-primary/30': drag?.id === col.id }"
+              @pointerdown.stop="startResize($event, col.id)"
+              @pointermove="moveResize"
+              @pointerup="endResize"
+              @pointercancel="endResize"
+              @lostpointercapture="endResize"
+              @click.stop
+              @dblclick.stop="fit($event, col.id)"
+              @keydown="resizeKey($event, col.id)"
+            >
+              <span class="h-4 w-px bg-muted-foreground/40" />
+            </span>
           </TableHead>
         </TableRow>
       </TableHeader>
@@ -448,7 +481,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
               v-if="groupIndex === pinnedSeparatorIndex && pinnedSeparatorIndex > 0"
               class="hover:bg-transparent pointer-events-none"
             >
-              <TableCell :colspan="(multiSelectMode ? 1 : 0) + columns.length" class="!p-0 h-3 bg-transparent">
+              <TableCell :colspan="(multiSelectMode ? 1 : 0) + visibleColumns.length" class="!p-0 h-3 bg-transparent">
                 <div class="h-[2px] bg-primary/80" />
               </TableCell>
             </TableRow>
@@ -482,7 +515,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                     </svg>
                   </button>
                 </TableCell>
-                <TableCell v-for="col in visibleColumns" :key="col.id" class="!py-1.5" :class="[col.id === 'title' ? 'whitespace-normal max-w-md' : '', col.id === 'pinned' ? 'w-8 !px-1 text-center' : '']">
+                <TableCell v-for="col in visibleColumns" :key="col.id" :data-column="col.id" class="!py-1.5 overflow-hidden text-ellipsis" :class="[col.id === 'title' ? 'whitespace-normal' : '', col.id === 'pinned' ? '!px-1 text-center' : '']">
                   <template v-if="col.id === 'pinned'">
                     <button
                       class="flex items-center justify-center w-full transition-colors"
@@ -538,7 +571,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                   </template>
 
                   <template v-else-if="col.id === 'title'">
-                    <span class="text-xs font-medium line-clamp-2 break-words">{{ group.epic.title }}</span>
+                    <span class="text-xs font-medium [overflow-wrap:anywhere]" :class="titleClass" :title="group.epic.title">{{ group.epic.title }}</span>
                   </template>
 
                   <template v-else-if="col.id === 'status'">
@@ -565,19 +598,10 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                     <span class="text-xs">{{ group.epic.assignee || '-' }}</span>
                   </template>
 
-                  <template v-else-if="col.id === 'createdAt'">
-                    <div class="flex flex-col">
-                      <span class="text-xs text-muted-foreground">{{ formatDate(group.epic.createdAt, locale) }}</span>
-                      <span class="text-[10px] text-muted-foreground/70">{{ formatTime(group.epic.createdAt, locale) }}</span>
-                    </div>
-                  </template>
-
-                  <template v-else-if="col.id === 'updatedAt'">
-                    <div class="flex flex-col">
-                      <span class="text-xs text-muted-foreground">{{ formatDate(group.epic.updatedAt, locale) }}</span>
-                      <span class="text-[10px] text-muted-foreground/70">{{ formatTime(group.epic.updatedAt, locale) }}</span>
-                    </div>
-                  </template>
+                  <IssueDate
+                    v-else-if="col.id === 'createdAt' || col.id === 'updatedAt'"
+                    :value="group.epic[col.id]" :format="issueDate"
+                  />
 
                   <template v-else-if="col.id === 'commentCount'">
                     <span v-if="group.epic.commentCount" class="text-xs text-muted-foreground">{{ group.epic.commentCount }}</span>
@@ -658,7 +682,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                       </svg>
                     </button>
                   </TableCell>
-                  <TableCell v-for="col in visibleColumns" :key="col.id" class="!py-1.5" :class="[col.id === 'title' ? 'whitespace-normal max-w-md' : '', col.id === 'pinned' ? 'w-8 !px-1 text-center' : '']">
+                  <TableCell v-for="col in visibleColumns" :key="col.id" :data-column="col.id" class="!py-1.5 overflow-hidden text-ellipsis" :class="[col.id === 'title' ? 'whitespace-normal' : '', col.id === 'pinned' ? '!px-1 text-center' : '']">
                     <template v-if="col.id === 'pinned'">
                       <button
                         class="flex items-center justify-center w-full transition-colors"
@@ -682,7 +706,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                     </template>
 
                     <template v-else-if="col.id === 'title'">
-                      <span class="text-xs font-medium line-clamp-2 break-words">{{ child.title }}</span>
+                      <span class="text-xs font-medium [overflow-wrap:anywhere]" :class="titleClass" :title="child.title">{{ child.title }}</span>
                     </template>
 
                     <template v-else-if="col.id === 'status'">
@@ -709,19 +733,10 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                       <span class="text-xs">{{ child.assignee || '-' }}</span>
                     </template>
 
-                    <template v-else-if="col.id === 'createdAt'">
-                      <div class="flex flex-col">
-                        <span class="text-xs text-muted-foreground">{{ formatDate(child.createdAt, locale) }}</span>
-                        <span class="text-[10px] text-muted-foreground/70">{{ formatTime(child.createdAt, locale) }}</span>
-                      </div>
-                    </template>
-
-                    <template v-else-if="col.id === 'updatedAt'">
-                      <div class="flex flex-col">
-                        <span class="text-xs text-muted-foreground">{{ formatDate(child.updatedAt, locale) }}</span>
-                        <span class="text-[10px] text-muted-foreground/70">{{ formatTime(child.updatedAt, locale) }}</span>
-                      </div>
-                    </template>
+                    <IssueDate
+                      v-else-if="col.id === 'createdAt' || col.id === 'updatedAt'"
+                      :value="child[col.id]" :format="issueDate"
+                    />
 
                     <template v-else-if="col.id === 'commentCount'">
                       <span v-if="child.commentCount" class="text-xs text-muted-foreground">{{ child.commentCount }}</span>
@@ -766,7 +781,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                     </svg>
                   </button>
                 </TableCell>
-                <TableCell v-for="col in visibleColumns" :key="col.id" class="!py-1.5" :class="[col.id === 'title' ? 'whitespace-normal max-w-md' : '', col.id === 'pinned' ? 'w-8 !px-1 text-center' : '']">
+                <TableCell v-for="col in visibleColumns" :key="col.id" :data-column="col.id" class="!py-1.5 overflow-hidden text-ellipsis" :class="[col.id === 'title' ? 'whitespace-normal' : '', col.id === 'pinned' ? '!px-1 text-center' : '']">
                   <template v-if="col.id === 'pinned'">
                     <button
                       class="flex items-center justify-center w-full transition-colors"
@@ -790,7 +805,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                   </template>
 
                   <template v-else-if="col.id === 'title'">
-                    <span class="text-xs font-medium line-clamp-2 break-words">{{ issue.title }}</span>
+                    <span class="text-xs font-medium [overflow-wrap:anywhere]" :class="titleClass" :title="issue.title">{{ issue.title }}</span>
                   </template>
 
                   <template v-else-if="col.id === 'status'">
@@ -817,19 +832,10 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                     <span class="text-xs">{{ issue.assignee || '-' }}</span>
                   </template>
 
-                  <template v-else-if="col.id === 'createdAt'">
-                    <div class="flex flex-col">
-                      <span class="text-xs text-muted-foreground">{{ formatDate(issue.createdAt, locale) }}</span>
-                      <span class="text-[10px] text-muted-foreground/70">{{ formatTime(issue.createdAt, locale) }}</span>
-                    </div>
-                  </template>
-
-                  <template v-else-if="col.id === 'updatedAt'">
-                    <div class="flex flex-col">
-                      <span class="text-xs text-muted-foreground">{{ formatDate(issue.updatedAt, locale) }}</span>
-                      <span class="text-[10px] text-muted-foreground/70">{{ formatTime(issue.updatedAt, locale) }}</span>
-                    </div>
-                  </template>
+                  <IssueDate
+                    v-else-if="col.id === 'createdAt' || col.id === 'updatedAt'"
+                    :value="issue[col.id]" :format="issueDate"
+                  />
 
                   <template v-else-if="col.id === 'commentCount'">
                     <span v-if="issue.commentCount" class="text-xs text-muted-foreground">{{ issue.commentCount }}</span>
@@ -875,7 +881,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                 </svg>
               </button>
             </TableCell>
-            <TableCell v-for="col in visibleColumns" :key="col.id" class="!py-1.5" :class="[col.id === 'title' ? 'whitespace-normal max-w-md' : '', col.id === 'pinned' ? 'w-8 !px-1 text-center' : '']">
+            <TableCell v-for="col in visibleColumns" :key="col.id" :data-column="col.id" class="!py-1.5 overflow-hidden text-ellipsis" :class="[col.id === 'title' ? 'whitespace-normal' : '', col.id === 'pinned' ? '!px-1 text-center' : '']">
               <template v-if="col.id === 'pinned'">
                 <button
                   class="flex items-center justify-center w-full transition-colors"
@@ -899,7 +905,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
               </template>
 
               <template v-else-if="col.id === 'title'">
-                <span class="text-xs font-medium line-clamp-2 break-words">{{ issue.title }}</span>
+                <span class="text-xs font-medium [overflow-wrap:anywhere]" :class="titleClass" :title="issue.title">{{ issue.title }}</span>
               </template>
 
               <template v-else-if="col.id === 'status'">
@@ -926,19 +932,10 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                 <span class="text-xs">{{ issue.assignee || '-' }}</span>
               </template>
 
-              <template v-else-if="col.id === 'createdAt'">
-                <div class="flex flex-col">
-                  <span class="text-xs text-muted-foreground">{{ formatDate(issue.createdAt, locale) }}</span>
-                  <span class="text-[10px] text-muted-foreground/70">{{ formatTime(issue.createdAt, locale) }}</span>
-                </div>
-              </template>
-
-              <template v-else-if="col.id === 'updatedAt'">
-                <div class="flex flex-col">
-                  <span class="text-xs text-muted-foreground">{{ formatDate(issue.updatedAt, locale) }}</span>
-                  <span class="text-[10px] text-muted-foreground/70">{{ formatTime(issue.updatedAt, locale) }}</span>
-                </div>
-              </template>
+              <IssueDate
+                v-else-if="col.id === 'createdAt' || col.id === 'updatedAt'"
+                :value="issue[col.id]" :format="issueDate"
+              />
 
               <template v-else-if="col.id === 'commentCount'">
                 <span v-if="issue.commentCount" class="text-xs text-muted-foreground">{{ issue.commentCount }}</span>
@@ -953,6 +950,8 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
         </template>
       </TableBody>
     </Table>
+    <!-- Keep the scroll range stable when shrinking a column at the right edge. -->
+    <div v-if="drag" aria-hidden="true" class="h-0" :style="{ width: drag.extent + 'px' }" />
 
     <!-- Load More Button -->
     <div v-if="hasMore" class="flex justify-center py-4 border-t border-border">

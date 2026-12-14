@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- Drag a column divider in the issue table to resize it, or double-click to fit the visible content. Use the arrow keys or Enter when the divider has focus. Column widths and the choice of one, two or unlimited title lines are saved per project.
+
+### Changed
+
+- Created and updated dates now use a compact format, with the full date and time available on hover.
+
 ## [2.5.0] - 2026-12-14
 
 ### Highlights
