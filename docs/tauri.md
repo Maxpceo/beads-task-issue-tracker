@@ -1,14 +1,13 @@
 # src-tauri/ — Rust backend
 
-Tauri v2 backend: IPC commands, bd CLI bridge, logging, Dolt sync. Frontend lives in `../app/` (Nuxt/Vue). Nested Pi rules for this tree. Shared logging/locale/UI policy: `.pi/rules/domain.md`.
+Tauri v2 backend: IPC commands, bd CLI bridge, logging, Dolt sync. Frontend lives in `../app/` (Nuxt/Vue). See [project conventions](../AGENTS.md) for frontend logging, localization and UI.
 
 ## bd Version Compatibility
 
 - **The app works with any bd version** — the Rust backend auto-detects the installed bd version via `parse_bd_version()` and adapts behavior through version-gated helpers (`supports_daemon_flag()`, `uses_jsonl_files()`, `supports_list_all_flag()`, `supports_delete_hard_flag()`, `uses_dolt_backend()`, `project_uses_dolt()`). All helpers handle both `major == 0` (pre-1.0) and `major >= 1` (1.x+) correctly.
 - **bd 0.57+ uses a self-managing Dolt server** — `dolt sql-server` starts automatically on first command, no manual lifecycle management needed. This resolved the regressions from bd 0.50–0.56 that we reported in [upstream issue #2050](https://github.com/steveyegge/beads/issues/2050) (now closed/fixed).
 - **JSONL stays in sync automatically** — bd 0.57+ has auto-flush (Dolt → `issues.jsonl` after each mutation, 5s debounce) and auto-import (JSONL → Dolt when file is newer). No manual export or sync hooks needed.
-- **`bd sync` no longer exists** — replaced by auto-flush/auto-import and `bd export`/`bd import`. Session Completion step uses `bd dolt push` if Dolt remote is configured; otherwise JSONL is committed with git.
-- **The branch `feat/bd-056-server-mode`** is obsolete — its work (server mode detection, adaptive polling, DoltServerBanner) was superseded by bd's native self-managing server. The branch can be deleted.
+- For projects with a Dolt remote, use `bd dolt pull` and `bd dolt push`. Legacy JSONL projects share tracked data through Git.
 
 ### bd Backward Compatibility
 
@@ -19,8 +18,6 @@ Tauri v2 backend: IPC commands, bd CLI bridge, logging, Dolt sync. Frontend live
 ## Logging
 
 Use `log_info!("[context] message")`, `log_error!(...)`, `log_warn!(...)`, `log_debug!(...)` macros — they write directly to the native log. `log_debug!` requires both `LOGGING_ENABLED` and `VERBOSE_LOGGING` env flags.
-
-Shared frontend + backend logging policy: `.pi/rules/domain.md`.
 
 Log file (per platform), matching `get_log_path()` / tauri-plugin-log:
 
