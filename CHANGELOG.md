@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Highlights
+
+- **Resize columns or fit them automatically** — drag a divider or double-click to fit the visible content.
+- **Keep ID and title in view** — freeze them on the left while scrolling through other columns.
+- **Choose row density and title wrapping** — show more issues at once or give long titles more room.
+- **Track epic progress at a glance** — see completed tasks and progress bars in clearly separated groups.
+
 ### Added
 
 - Choose compact, standard or spacious rows and optionally freeze ID and title on the left. Both settings are saved per project.
