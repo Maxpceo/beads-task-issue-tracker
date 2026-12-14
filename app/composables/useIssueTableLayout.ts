@@ -17,8 +17,10 @@ const clamp = (id: string, value: number) => Math.round(Math.max(minWidth(id), M
 export const useTablePreferences = createGlobalState(() => {
   const widths = useProjectStorage<Record<string, number>>('columnWidths', {})
   const titleLines = useProjectStorage<1 | 2 | 0>('titleLines', 2)
+  const density = useProjectStorage<'compact' | 'standard' | 'spacious'>('tableDensity', 'standard')
+  const freezeIdentity = useProjectStorage('freezeIdentity', false)
   const resetWidths = () => { widths.value = {} }
-  return { widths, titleLines, resetWidths }
+  return { widths, titleLines, density, freezeIdentity, resetWidths }
 })
 
 /** Measure only real cells, not spanning progress or empty-state rows. */
@@ -31,6 +33,8 @@ function measureColumn(handle: HTMLElement): number {
     const cell = row.cells[head.cellIndex]
     if (!cell?.hasAttribute('data-column')) continue
     const copy = cell.cloneNode(true) as HTMLTableCellElement
+    copy.removeAttribute('data-frozen')
+    copy.style.left = ''
     copy.style.whiteSpace = 'nowrap'
     sample.insertRow().append(copy)
   }
@@ -45,7 +49,14 @@ function measureColumn(handle: HTMLElement): number {
 
 /** Size columns independently and persist only the final pointer position. */
 export function useIssueTableLayout(columns: Ref<ColumnConfig[]>, multiSelect: Ref<boolean | undefined>) {
-  const { widths, titleLines } = useTablePreferences()
+  const { widths, titleLines, density, freezeIdentity } = useTablePreferences()
+  // Move frozen columns to the front for display only. Never rewrite the user's order.
+  const displayColumns = computed(() => {
+    if (!freezeIdentity.value) return columns.value
+    const leading = ['id', 'title']
+    const rank = (id: string) => leading.includes(id) ? leading.indexOf(id) : leading.length
+    return [...columns.value].sort((a, b) => rank(a.id) - rank(b.id))
+  })
   const viewport = ref<HTMLElement>()
   const { width } = useElementSize(viewport)
   const drag = ref<{
@@ -57,8 +68,9 @@ export function useIssueTableLayout(columns: Ref<ColumnConfig[]>, multiSelect: R
     scroll: number
     scale: number
     extent: number
+    frozen: Record<string, string>
   }>()
-  watch([widths, columns, multiSelect], () => { drag.value = undefined }, { flush: 'sync' })
+  watch([widths, displayColumns, multiSelect], () => { drag.value = undefined }, { flush: 'sync' })
 
   const layout = computed(() => {
     const result: Record<string, number> = {}
@@ -67,7 +79,7 @@ export function useIssueTableLayout(columns: Ref<ColumnConfig[]>, multiSelect: R
     // later divider would just shrink Title and the divider would not move.
     let available = width.value - total
     let afterTitle = false
-    for (const { id } of columns.value) {
+    for (const { id } of displayColumns.value) {
       const initial = sizes[id]?.[0] ?? 120
       const saved = widths.value?.[id]
       const size = drag.value?.id === id ? drag.value.current
@@ -82,7 +94,20 @@ export function useIssueTableLayout(columns: Ref<ColumnConfig[]>, multiSelect: R
       total += auto - result.title!
       result.title = auto
     }
-    return { sizes: result, total }
+    // Leave room to reach the scrollable columns even after zooming or resizing.
+    const frozen: Record<string, string> = {}
+    if (freezeIdentity.value && (drag.value || total > width.value)) {
+      let left = 0
+      for (const id of ['selection', 'id', 'title']) {
+        const size = id === 'selection' ? (multiSelect.value ? 40 : 0) : result[id]
+        if (!size) continue
+        // Keep the grabbed divider in the same coordinate system until release.
+        if (drag.value ? drag.value.frozen[id] === undefined : left + size + 96 > width.value) break
+        frozen[id] = left + 'px'
+        left += size
+      }
+    }
+    return { sizes: result, total, frozen }
   })
 
   function save(id: string, size: number) {
@@ -98,12 +123,13 @@ export function useIssueTableLayout(columns: Ref<ColumnConfig[]>, multiSelect: R
       id, scale, pointer: event.pointerId, x: event.clientX, start, current: start,
       scroll: viewport.value?.scrollLeft ?? 0,
       extent: viewport.value?.scrollWidth ?? layout.value.total,
+      frozen: layout.value.frozen,
     }
   }
   function moveResize(event: PointerEvent) {
     const d = drag.value
     if (!d || d.pointer !== event.pointerId) return
-    const delta = (viewport.value?.scrollLeft ?? 0) - d.scroll
+    const delta = d.frozen[d.id] !== undefined ? 0 : (viewport.value?.scrollLeft ?? 0) - d.scroll
     d.current = clamp(d.id, d.start + (event.clientX - d.x) / d.scale + delta)
   }
   function endResize(event: PointerEvent) {
@@ -126,5 +152,5 @@ export function useIssueTableLayout(columns: Ref<ColumnConfig[]>, multiSelect: R
     event.preventDefault()
     event.stopPropagation()
   }
-  return { viewport, layout, titleLines, drag, minWidth, maxWidth: MAX_WIDTH, startResize, moveResize, endResize, fit, resizeKey }
+  return { viewport, displayColumns, density, layout, titleLines, drag, minWidth, maxWidth: MAX_WIDTH, startResize, moveResize, endResize, fit, resizeKey }
 }

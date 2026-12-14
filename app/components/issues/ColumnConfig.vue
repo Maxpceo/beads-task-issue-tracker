@@ -21,12 +21,14 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const { titleLines, resetWidths } = useTablePreferences()
+const { titleLines, density, freezeIdentity, resetWidths } = useTablePreferences()
 const lineOptions = [1, 2, 0] as const
 
 function resetAll() {
   resetWidths()
   titleLines.value = 2
+  density.value = 'standard'
+  freezeIdentity.value = false
   emit('reset')
 }
 
@@ -165,6 +167,24 @@ onBeforeUnmount(() => {
       </div>
       <div class="h-px bg-border" />
       <div class="p-1">
+        <label class="flex items-center justify-between gap-2 px-2 py-1 text-xs font-medium">
+          {{ t('issues.columns.density') }}
+          <select
+            v-model="density"
+            class="rounded border bg-background px-2 py-1 text-xs focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <option value="compact">{{ t('issues.columns.compact') }}</option>
+            <option value="standard">{{ t('issues.columns.standard') }}</option>
+            <option value="spacious">{{ t('issues.columns.spacious') }}</option>
+          </select>
+        </label>
+        <label class="flex cursor-pointer items-center gap-2 px-2 py-1.5 text-xs">
+          <Checkbox v-model="freezeIdentity" class="size-3.5" />
+          {{ t('issues.columns.freezeIdentity') }}
+        </label>
+        <p v-if="freezeIdentity" class="px-2 pb-2 text-xs text-muted-foreground">
+          {{ t('issues.columns.freezeHint') }}
+        </p>
         <fieldset class="px-2 py-1">
           <legend class="text-xs font-medium">{{ t('issues.columns.titleLines') }}</legend>
           <div class="flex gap-1">
