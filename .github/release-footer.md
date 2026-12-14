@@ -1,6 +1,6 @@
 ## Requirements
 
-> **Requires bd 1.0.x** (the current stable line). The app auto-detects the installed bd version at runtime and adapts to both the 0.57+ self-managing Dolt server and the 1.0 review chain. Older bd (≤ 0.56) is not supported.
+> **Recommended: bd 1.x.** The app detects your installed bd version at runtime. It supports the self-managing Dolt server introduced in bd 0.57 and the review statuses introduced in bd 1.0.
 
 ## Installation
 
