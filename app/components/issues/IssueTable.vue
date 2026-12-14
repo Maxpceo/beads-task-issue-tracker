@@ -266,15 +266,26 @@ const isSomeSelected = computed(() => {
   return len > 0 && len < props.issues.length
 })
 
-const visibleColumns = computed(() =>
+const enabledColumns = computed(() =>
   props.columns.filter((col) => col.visible)
 )
 
-const { viewport, layout, titleLines, drag, minWidth, maxWidth, startResize, moveResize, endResize, fit, resizeKey }
-  = useIssueTableLayout(visibleColumns, toRef(props, 'multiSelectMode'))
+const { viewport, displayColumns: visibleColumns, density, layout, titleLines, drag, minWidth, maxWidth, startResize, moveResize, endResize, fit, resizeKey }
+  = useIssueTableLayout(enabledColumns, toRef(props, 'multiSelectMode'))
 const titleClass = computed(() => titleLines.value === 1 ? 'line-clamp-1' : titleLines.value === 2 ? 'line-clamp-2' : 'block')
 const now = useNow({ interval: 30_000 })
 const midnight = computed(() => new Date(now.value).setHours(0, 0, 0, 0))
+const progressColumn = computed(() => {
+  if (layout.value.frozen.title) return 'title'
+  if (visibleColumns.value.some(col => col.id === 'type')) return 'type'
+  return visibleColumns.value.some(col => col.id === 'title') ? 'title' : null
+})
+
+function hasProgressRow(group: IssueGroup) {
+  if (!group.epic || !group.childCount || !visibleColumns.value.length) return false
+  return !progressColumn.value || (!isExpanded(group.epic.id)
+    && (group.epic.status === 'in_progress' || !!group.inProgressChild))
+}
 const issueDate = computed(() => createIssueDateFormatter(locale.value, new Date(midnight.value)))
 
 // Get short display ID: extract the key suffix (last segment after final hyphen)
@@ -370,7 +381,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
 </script>
 
 <template>
-  <div ref="viewport" class="h-full rounded border border-border overflow-auto outline-none" tabindex="0" @keydown="handleKeydown" @click.self="$emit('deselect')">
+  <div ref="viewport" :data-density="density" class="issue-grid h-full rounded border border-border overflow-auto outline-none" tabindex="0" @keydown="handleKeydown" @click.self="$emit('deselect')">
     <Table class="table-fixed" :style="{ width: layout.total + 'px' }" @click.self="$emit('deselect')">
       <colgroup>
         <col v-if="multiSelectMode" style="width: 40px">
@@ -378,7 +389,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
       </colgroup>
       <TableHeader>
         <TableRow class="bg-secondary/30 hover:bg-secondary/30">
-          <TableHead v-if="multiSelectMode" class="w-10 px-2 !py-1.5">
+          <TableHead v-if="multiSelectMode" :data-frozen="layout.frozen.selection" :style="{ left: layout.frozen.selection }" class="w-10 px-2 !py-1.5">
             <button
               class="flex items-center justify-center w-4 h-4 rounded border transition-colors"
               :class="isAllSelected
@@ -398,6 +409,8 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
             v-for="col in visibleColumns"
             :key="col.id"
             :data-column="col.id"
+            :data-frozen="layout.frozen[col.id]"
+            :style="{ left: layout.frozen[col.id] }"
             class="relative font-medium"
             :class="[
               { 'cursor-pointer select-none hover:bg-secondary/50': col.sortable },
@@ -485,6 +498,15 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                 <div class="h-[2px] bg-primary/80" />
               </TableCell>
             </TableRow>
+            <TableRow
+              v-else-if="groupIndex > 0 && (group.epic || groupedIssues?.[groupIndex - 1]?.epic)"
+              aria-hidden="true" class="pointer-events-none border-0"
+            >
+              <TableCell
+                :colspan="visibleColumns.length + (multiSelectMode ? 1 : 0)"
+                class="h-2 !p-0 bg-background"
+              />
+            </TableRow>
             <!-- Epic row with expand/collapse -->
             <template v-if="group.epic">
               <TableRow
@@ -495,14 +517,14 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                     ? (isSelected(group.epic.id) ? 'bg-accent/50 hover:bg-accent/70' : 'hover:bg-muted/50')
                     : (selectedId === group.epic.id ? 'bg-accent/50 hover:bg-accent/70' : 'hover:bg-muted/50'),
                   group.childCount > 0 ? ['border-l-4', 'border-r-4', getEpicBorderColors(groupIndex).left, getEpicBorderColors(groupIndex).right] : '',
-                  !isExpanded(group.epic.id) && group.childCount > 0 && (group.epic.status === 'in_progress' || !!group.inProgressChild) ? 'border-b-0' : '',
+                  hasProgressRow(group) ? 'border-b-0' : '',
                   isNewlyAdded(group.epic.id) ? 'issue-highlight-new' : '',
                   isFocused(group.epic.id) ? 'bg-primary/10 ring-1 ring-inset ring-primary/40' : ''
                 ]"
                 @click="setFocused(group.epic.id); multiSelectMode ? toggleSelect(group.epic.id) : $emit('select', group.epic)"
                 @dblclick="!multiSelectMode && $emit('edit', group.epic)"
               >
-                <TableCell v-if="multiSelectMode" class="w-10 px-2 !py-1.5">
+                <TableCell v-if="multiSelectMode" :data-frozen="layout.frozen.selection" :style="{ left: layout.frozen.selection }" class="w-10 px-2">
                   <button
                     class="flex items-center justify-center w-4 h-4 rounded border transition-colors"
                     :class="isSelected(group.epic.id)
@@ -515,7 +537,12 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                     </svg>
                   </button>
                 </TableCell>
-                <TableCell v-for="col in visibleColumns" :key="col.id" :data-column="col.id" class="!py-1.5 overflow-hidden text-ellipsis" :class="[col.id === 'title' ? 'whitespace-normal' : '', col.id === 'pinned' ? '!px-1 text-center' : '']">
+                <TableCell
+                  v-for="col in visibleColumns" :key="col.id" :data-column="col.id"
+                  :data-frozen="layout.frozen[col.id]" :style="{ left: layout.frozen[col.id] }"
+                  class="overflow-hidden text-ellipsis"
+                  :class="{ 'whitespace-normal': col.id === 'title', '!px-1 text-center': col.id === 'pinned' }"
+                >
                   <template v-if="col.id === 'pinned'">
                     <button
                       class="flex items-center justify-center w-full transition-colors"
@@ -553,14 +580,30 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                     </div>
                   </template>
 
-                  <template v-else-if="col.id === 'type'">
-                    <div class="flex items-center gap-1.5">
-                      <TypeBadge :type="group.epic.type" size="sm" />
-                      <!-- Child count badge with tooltip -->
-                      <Tooltip v-if="group.childCount > 0">
+                  <template v-else-if="col.id === 'type' || col.id === 'title'">
+                    <div class="flex flex-wrap items-center gap-1.5" :class="{ '!flex-nowrap': col.id === 'title' }">
+                      <TypeBadge v-if="col.id === 'type'" :type="group.epic.type" size="sm" />
+                      <span
+                        v-else
+                        class="min-w-0 flex-1 text-xs font-medium [overflow-wrap:anywhere]"
+                        :class="titleClass" :title="group.epic.title"
+                      >{{ group.epic.title }}</span>
+                      <Tooltip v-if="col.id === progressColumn && group.childCount > 0">
                         <TooltipTrigger as-child>
-                          <span class="text-[10px] text-muted-foreground bg-muted px-1.5 py-0.5 rounded-full cursor-help">
+                          <span class="inline-flex shrink-0 cursor-help flex-col items-center gap-0.5 text-[10px] tabular-nums text-muted-foreground">
                             {{ group.closedChildCount }}/{{ group.childCount }}
+                            <span
+                              v-if="!hasProgressRow(group)"
+                              class="h-1 w-8 max-w-full overflow-hidden rounded-full bg-muted-foreground/25"
+                              role="progressbar"
+                              :aria-label="t('issues.table.epicProgressAria', { closed: group.closedChildCount, total: group.childCount })"
+                              :aria-valuenow="group.closedChildCount" :aria-valuemax="group.childCount" aria-valuemin="0"
+                            >
+                              <span
+                                class="block size-full origin-left bg-primary"
+                                :style="{ transform: `scaleX(${group.closedChildCount / group.childCount})` }"
+                              />
+                            </span>
                           </span>
                         </TooltipTrigger>
                         <TooltipContent>
@@ -568,10 +611,6 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                         </TooltipContent>
                       </Tooltip>
                     </div>
-                  </template>
-
-                  <template v-else-if="col.id === 'title'">
-                    <span class="text-xs font-medium [overflow-wrap:anywhere]" :class="titleClass" :title="group.epic.title">{{ group.epic.title }}</span>
                   </template>
 
                   <template v-else-if="col.id === 'status'">
@@ -614,15 +653,19 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                 </TableCell>
               </TableRow>
 
-              <!-- Progress bar row (collapsed epics only) -->
+              <!-- Full progress for collapsed active epics or when both inline hosts are hidden. -->
               <TableRow
-                v-if="!isExpanded(group.epic.id) && group.childCount > 0 && (group.epic.status === 'in_progress' || !!group.inProgressChild)"
+                v-if="hasProgressRow(group)"
                 class="border-l-4 border-r-4 border-t-0 bg-muted/40 hover:bg-muted/40"
                 :class="[getEpicBorderColors(groupIndex).left, getEpicBorderColors(groupIndex).right]"
               >
                 <TableCell v-if="multiSelectMode" class="!py-1 !px-0" />
-                <!-- Progress bar + percentage spanning ID + Type columns -->
-                <TableCell :colspan="Math.min(2, visibleColumns.length)" class="!py-1 !px-3">
+                <!-- Progress across the first two visible columns -->
+                <TableCell
+                  :colspan="Math.min(2, visibleColumns.length)" class="!py-1 !px-3"
+                  :data-frozen="layout.frozen.title && layout.frozen.id"
+                  :style="{ left: layout.frozen.id }"
+                >
                   <div class="flex items-center gap-2">
                     <div
                       class="flex-1 h-1.5 bg-muted rounded-full overflow-hidden"
@@ -637,12 +680,15 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                         :style="{ transform: `scaleX(${group.closedChildCount / group.childCount})` }"
                       />
                     </div>
-                    <span class="text-[10px] text-muted-foreground font-medium shrink-0">{{ Math.round(group.closedChildCount / group.childCount * 100) }}%</span>
+                    <span class="text-[10px] text-muted-foreground font-medium shrink-0">
+                      <template v-if="progressColumn">{{ Math.round(group.closedChildCount / group.childCount * 100) }}%</template>
+                      <template v-else>{{ group.closedChildCount }}/{{ group.childCount }}</template>
+                    </span>
                   </div>
                 </TableCell>
-                <!-- In-progress child aligned under Title column -->
+                <!-- Preview the current child only while collapsed. -->
                 <TableCell v-if="visibleColumns.length > 2" :colspan="visibleColumns.length - 2" class="!py-1 !px-3">
-                  <div v-if="group.inProgressChild" class="flex items-center gap-1.5 text-[10px] text-muted-foreground min-w-0">
+                  <div v-if="group.inProgressChild && group.epic && !isExpanded(group.epic.id)" class="flex items-center gap-1.5 text-[10px] text-muted-foreground min-w-0">
                     <span class="text-primary">▸</span>
                     <span class="font-mono font-medium" :style="{ color: `var(--color-priority-${group.inProgressChild.priority})` }">{{ getShortId(group.inProgressChild.id) }}</span>
                     <span class="truncate">{{ group.inProgressChild.title }}</span>
@@ -669,7 +715,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                   @click="setFocused(child.id); multiSelectMode ? toggleSelect(child.id) : $emit('select', child)"
                   @dblclick="!multiSelectMode && $emit('edit', child)"
                 >
-                  <TableCell v-if="multiSelectMode" class="w-10 px-2 !py-1.5">
+                  <TableCell v-if="multiSelectMode" :data-frozen="layout.frozen.selection" :style="{ left: layout.frozen.selection }" class="w-10 px-2">
                     <button
                       class="flex items-center justify-center w-4 h-4 rounded border transition-colors"
                       :class="isSelected(child.id)
@@ -682,7 +728,12 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                       </svg>
                     </button>
                   </TableCell>
-                  <TableCell v-for="col in visibleColumns" :key="col.id" :data-column="col.id" class="!py-1.5 overflow-hidden text-ellipsis" :class="[col.id === 'title' ? 'whitespace-normal' : '', col.id === 'pinned' ? '!px-1 text-center' : '']">
+                  <TableCell
+                    v-for="col in visibleColumns" :key="col.id" :data-column="col.id"
+                    :data-frozen="layout.frozen[col.id]" :style="{ left: layout.frozen[col.id] }"
+                    class="overflow-hidden text-ellipsis"
+                    :class="{ 'whitespace-normal': col.id === 'title', '!px-1 text-center': col.id === 'pinned' }"
+                  >
                     <template v-if="col.id === 'pinned'">
                       <button
                         class="flex items-center justify-center w-full transition-colors"
@@ -768,7 +819,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                 @click="setFocused(issue.id); multiSelectMode ? toggleSelect(issue.id) : $emit('select', issue)"
                 @dblclick="!multiSelectMode && $emit('edit', issue)"
               >
-                <TableCell v-if="multiSelectMode" class="w-10 px-2 !py-1.5">
+                <TableCell v-if="multiSelectMode" :data-frozen="layout.frozen.selection" :style="{ left: layout.frozen.selection }" class="w-10 px-2">
                   <button
                     class="flex items-center justify-center w-4 h-4 rounded border transition-colors"
                     :class="isSelected(issue.id)
@@ -781,7 +832,12 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                     </svg>
                   </button>
                 </TableCell>
-                <TableCell v-for="col in visibleColumns" :key="col.id" :data-column="col.id" class="!py-1.5 overflow-hidden text-ellipsis" :class="[col.id === 'title' ? 'whitespace-normal' : '', col.id === 'pinned' ? '!px-1 text-center' : '']">
+                <TableCell
+                  v-for="col in visibleColumns" :key="col.id" :data-column="col.id"
+                  :data-frozen="layout.frozen[col.id]" :style="{ left: layout.frozen[col.id] }"
+                  class="overflow-hidden text-ellipsis"
+                  :class="{ 'whitespace-normal': col.id === 'title', '!px-1 text-center': col.id === 'pinned' }"
+                >
                   <template v-if="col.id === 'pinned'">
                     <button
                       class="flex items-center justify-center w-full transition-colors"
@@ -868,7 +924,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
             @click="setFocused(issue.id); multiSelectMode ? toggleSelect(issue.id) : $emit('select', issue)"
             @dblclick="!multiSelectMode && $emit('edit', issue)"
           >
-            <TableCell v-if="multiSelectMode" class="w-10 px-2 !py-1.5">
+            <TableCell v-if="multiSelectMode" :data-frozen="layout.frozen.selection" :style="{ left: layout.frozen.selection }" class="w-10 px-2">
               <button
                 class="flex items-center justify-center w-4 h-4 rounded border transition-colors"
                 :class="isSelected(issue.id)
@@ -881,7 +937,12 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                 </svg>
               </button>
             </TableCell>
-            <TableCell v-for="col in visibleColumns" :key="col.id" :data-column="col.id" class="!py-1.5 overflow-hidden text-ellipsis" :class="[col.id === 'title' ? 'whitespace-normal' : '', col.id === 'pinned' ? '!px-1 text-center' : '']">
+            <TableCell
+              v-for="col in visibleColumns" :key="col.id" :data-column="col.id"
+              :data-frozen="layout.frozen[col.id]" :style="{ left: layout.frozen[col.id] }"
+              class="overflow-hidden text-ellipsis"
+              :class="{ 'whitespace-normal': col.id === 'title', '!px-1 text-center': col.id === 'pinned' }"
+            >
               <template v-if="col.id === 'pinned'">
                 <button
                   class="flex items-center justify-center w-full transition-colors"
@@ -961,3 +1022,38 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
     </div>
   </div>
 </template>
+
+<style scoped>
+.issue-grid[data-density="compact"] :deep(tr[data-issue-id] > td) {
+  padding-block: 0.125rem !important;
+}
+.issue-grid[data-density="spacious"] :deep(tr[data-issue-id] > td) {
+  padding-block: 0.75rem !important;
+}
+
+/* Keep row selection and hover above an opaque base as other cells scroll underneath. */
+.issue-grid :deep([data-frozen]) {
+  position: sticky;
+  z-index: 1;
+  background-color: inherit;
+  box-shadow: 1px 0 var(--border);
+}
+.issue-grid :deep([data-frozen]::before),
+.issue-grid :deep([data-frozen]::after) {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.issue-grid :deep([data-frozen]::before) {
+  z-index: -2;
+  background-color: var(--background);
+}
+.issue-grid :deep([data-frozen]::after) {
+  z-index: -1;
+  background-color: inherit;
+}
+.issue-grid :deep(th[data-frozen]::before) {
+  background-color: var(--card);
+}
+</style>

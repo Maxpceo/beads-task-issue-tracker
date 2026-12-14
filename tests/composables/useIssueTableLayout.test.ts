@@ -36,10 +36,81 @@ beforeEach(() => {
   const prefs = useTablePreferences()
   prefs.resetWidths()
   prefs.titleLines.value = 2
+  prefs.density.value = 'standard'
+  prefs.freezeIdentity.value = false
 })
 afterEach(() => {
   scope.stop()
   vi.unstubAllGlobals()
+})
+
+
+describe('resizing frozen columns', () => {
+  it('keeps frozen dividers under the pointer until release, even while scrolling', () => {
+    const table = setup()
+    const { freezeIdentity, widths } = useTablePreferences()
+    widths.value = { title: 1100, status: 500 }
+    freezeIdentity.value = true
+    const el = document.createElement('div')
+    el.scrollLeft = 100
+    table.viewport.value = el
+    table.startResize(pointer(500), 'title')
+    el.scrollLeft = 150
+    table.moveResize(pointer(620))
+    expect(table.layout.value.sizes.title).toBe(1220)
+    expect(table.layout.value.frozen.title).toBe('126px')
+    table.endResize(pointer(620, 'pointerup'))
+    expect(table.layout.value.frozen.title).toBeUndefined()
+    expect(widths.value.title).toBe(1220)
+  })
+})
+
+describe('issue table display settings', () => {
+  it('stores density and freezing independently for each project', async () => {
+    const { density, freezeIdentity, resetWidths } = useTablePreferences()
+    density.value = 'compact'
+    freezeIdentity.value = true
+    resetWidths()
+    await nextTick()
+    project('/b')
+    expect(density.value).toBe('standard')
+    expect(freezeIdentity.value).toBe(false)
+    density.value = 'spacious'
+    await nextTick()
+    project('/a')
+    expect(density.value).toBe('compact')
+    expect(freezeIdentity.value).toBe(true)
+  })
+
+  it('pins visible identity columns at their real offsets without changing saved order', () => {
+    const enabled = ref([...columns].reverse())
+    const multi = ref(false)
+    const table = scope.run(() => useIssueTableLayout(enabled, multi))!
+    const { freezeIdentity, widths } = useTablePreferences()
+    widths.value = { id: 150, title: 400, status: 1200 }
+    expect(table.layout.value.frozen).toEqual({})
+    freezeIdentity.value = true
+    expect(table.displayColumns.value.map(c => c.id)).toEqual(['id', 'title', 'status'])
+    expect(table.layout.value.frozen).toEqual({ id: '0px', title: '150px' })
+    multi.value = true
+    widths.value = { ...widths.value, id: 180 }
+    expect(table.layout.value.frozen).toEqual({ selection: '0px', id: '40px', title: '220px' })
+    enabled.value = enabled.value.filter(c => c.id !== 'id')
+    expect(table.layout.value.frozen).toEqual({ selection: '0px', title: '40px' })
+    freezeIdentity.value = false
+    expect(table.displayColumns.value.map(c => c.id)).toEqual(['status', 'title'])
+    expect(table.layout.value.frozen).toEqual({})
+  })
+
+  it('leaves room for scrolling and restores the frozen title when it fits again', () => {
+    const table = setup()
+    const { freezeIdentity, widths } = useTablePreferences()
+    freezeIdentity.value = true
+    widths.value = { title: 1300, status: 600 }
+    expect(table.layout.value.frozen).toEqual({ id: '0px' })
+    widths.value = { title: 820, status: 600 }
+    expect(table.layout.value.frozen).toEqual({ id: '0px', title: '126px' })
+  })
 })
 
 describe('issue table sizing', () => {

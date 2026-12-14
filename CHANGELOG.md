@@ -4,6 +4,9 @@
 
 ### Added
 
+- Choose compact, standard or spacious rows and optionally freeze ID and title on the left. Both settings are saved per project.
+- Epic groups now have more space between them and a progress bar beside the task count when the full progress row is not shown.
+
 - Drag a column divider in the issue table to resize it, or double-click to fit the visible content. Use the arrow keys or Enter when the divider has focus. Column widths and the choice of one, two or unlimited title lines are saved per project.
 
 ### Changed
