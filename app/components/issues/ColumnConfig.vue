@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ColumnConfig } from '~/types/issue'
 import { useTablePreferences } from '~/composables/useIssueTableLayout'
-import { onClickOutside } from '@vueuse/core'
+import { useColumnMenu } from '~/composables/useColumnMenu'
 import {
   Tooltip,
   TooltipContent,
@@ -37,9 +37,7 @@ const columnLabel = (col: ColumnConfig) => {
   return t(key) !== key ? t(key) : col.label
 }
 
-const isOpen = ref(false)
-const panelRef = ref<HTMLElement | null>(null)
-const triggerRef = ref<HTMLElement | null>(null)
+const { isOpen, menuRef } = useColumnMenu()
 const listRef = ref<HTMLElement | null>(null)
 let sortableInstance: Sortable | null = null
 
@@ -87,12 +85,6 @@ const initSortable = () => {
   })
 }
 
-onClickOutside(panelRef, (event) => {
-  // Don't close if clicking the trigger button
-  if (triggerRef.value && (triggerRef.value === event.target || triggerRef.value.contains(event.target as Node))) return
-  isOpen.value = false
-}, { ignore: [triggerRef] })
-
 watch(isOpen, (open) => {
   if (open) {
     nextTick(() => initSortable())
@@ -111,10 +103,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="relative">
+  <div ref="menuRef" class="relative">
     <Tooltip>
       <TooltipTrigger as-child>
-        <Button ref="triggerRef" variant="outline" size="icon" class="h-8 w-8" @click="isOpen = !isOpen">
+        <Button :aria-expanded="isOpen" variant="outline" size="icon" class="h-8 w-8" @click="isOpen = !isOpen">
           <svg
             class="w-3.5 h-3.5"
             viewBox="0 0 24 24"
@@ -135,7 +127,6 @@ onBeforeUnmount(() => {
 
     <div
       v-if="isOpen"
-      ref="panelRef"
       class="absolute right-0 top-full mt-1 z-50 w-72 max-w-[90vw] max-h-[60vh] overflow-y-auto rounded-md border bg-popover text-popover-foreground shadow-md"
     >
       <div class="px-2 py-1.5">

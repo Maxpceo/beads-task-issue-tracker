@@ -13,6 +13,10 @@
 
 - Created and updated dates now use a compact format, with the full date and time available on hover.
 
+### Fixed
+
+- Column settings now close when you click outside the panel or press Escape.
+
 ## [2.5.0] - 2026-12-14
 
 ### Highlights
