@@ -223,9 +223,6 @@ scripts/release-notes.py          ← парсер CHANGELOG → чистый ma
 .github/release-footer.md         ← Requirements + Installation + macOS workaround
 .github/workflows/release.yml     ← CI: сборка артефактов, склейка body, upload assets
 release.sh                        ← интерактивный локальный запуск (version bump, tag, push)
-.pi/skills/release/SKILL.md      ← процедура release для Pi (блоки 1–4)
-.pi/skills/land/SKILL.md          ← land skill (save/push session work)
-.pi/skills/merge-to-main/SKILL.md ← merge-to-main skill (PR + merge)
 docs/releasing.md                 ← этот файл
 ```
 
