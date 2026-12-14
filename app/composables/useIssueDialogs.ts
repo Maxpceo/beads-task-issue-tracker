@@ -250,35 +250,28 @@ export function useIssueDialogs() {
       return
     }
 
-    // For each ID, fetch full issue to check for children
-    const issuesToCheck: Issue[] = []
+    // fetchIssue can clear the selection. Keep only its label for display.
+    const selectedId = selectedIssue.value?.id
+    const selectedTitle = selectedIssue.value?.title
+    const titles: string[] = []
+    let firstEpic: Issue | undefined
     for (const id of idsToDelete) {
       const fullIssue = await fetchIssue(id)
-      if (fullIssue) {
-        issuesToCheck.push(fullIssue)
-      } else {
-        const issueFromList = filteredIssues.value.find(i => i.id === id)
-        if (issueFromList) {
-          issuesToCheck.push(issueFromList)
-        }
-      }
+      const listed = fullIssue?.title ? undefined : filteredIssues.value.find(i => i.id === id)
+      const issue = fullIssue ?? listed
+      if (!firstEpic && issue?.children?.length) firstEpic = issue
+
+      const savedTitle = id === selectedId ? selectedTitle : undefined
+      titles.push(fullIssue?.title || listed?.title || savedTitle || id)
     }
 
-    // Check if any selected issue has children
-    const issuesWithChildren = issuesToCheck.filter(
-      (issue): issue is Issue => !!issue.children?.length
-    )
-
-    const firstEpic = issuesWithChildren[0]
     if (firstEpic) {
       epicToDelete.value = firstEpic
       epicChildren.value = firstEpic.children || []
       remainingDeleteIds.value = idsToDelete.filter(id => id !== firstEpic.id)
       isEpicDeleteDialogOpen.value = true
     } else {
-      deleteTargetTitles.value = issuesToCheck
-        .map(issue => issue.title)
-        .filter((t): t is string => !!t)
+      deleteTargetTitles.value = titles
       isDeleteDialogOpen.value = true
     }
   }
