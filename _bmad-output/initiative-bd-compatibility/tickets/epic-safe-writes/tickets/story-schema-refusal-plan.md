@@ -3,7 +3,7 @@ title: 'Отказ обновления схемы Dolt и безопасный 
 type: bugfix
 ticket: 4
 created: '2026-12-19'
-status: built
+status: done
 baseline_revision: '1d5114ee51aad4bc40e2e2ab37e806daba6d38d2'
 route: oneshot
 route_source: auto

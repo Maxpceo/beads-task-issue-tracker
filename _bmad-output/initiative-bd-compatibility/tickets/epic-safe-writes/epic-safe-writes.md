@@ -1,5 +1,6 @@
 ---
 type: epic
+status: done
 title: "Надёжность: защитить данные и сохранение при работе с bd 1.3.4 и 1.4.0"
 parent: initiative-bd-compatibility
 covers: ["CAP-1"]

@@ -3,7 +3,7 @@ title: 'Выборочное сохранение полей и очистка �
 type: bugfix
 ticket: 2
 created: '2026-12-19'
-status: built
+status: done
 baseline_revision: 871af209ad550c12b060df5786d0f6c92c5ce10f
 route: oneshot
 route_source: auto

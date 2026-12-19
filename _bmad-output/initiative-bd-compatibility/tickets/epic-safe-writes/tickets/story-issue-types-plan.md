@@ -3,7 +3,7 @@ title: 'Исходные типы задач и справочник проек�
 type: bugfix
 ticket: 3
 created: '2026-12-19'
-status: built
+status: done
 baseline_revision: e9c277d435760c409d19d65d9883a501a1605206
 route: full
 route_source: auto

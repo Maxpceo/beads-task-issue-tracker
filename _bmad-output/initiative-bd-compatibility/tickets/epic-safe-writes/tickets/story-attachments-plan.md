@@ -3,7 +3,7 @@ title: 'Защитить чужие вложения при удалении к�
 type: bugfix
 ticket: 5
 created: '2026-12-19'
-status: built
+status: done
 baseline_revision: '5bb8d60d310dab3ed6f2978b1af087bd37279003'
 route: oneshot
 route_source: auto

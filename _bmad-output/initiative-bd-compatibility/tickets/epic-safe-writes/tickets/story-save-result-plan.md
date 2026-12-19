@@ -3,7 +3,7 @@ title: 'Подтверждение сохранения задачи через 
 type: bugfix
 ticket: 1
 created: '2026-12-19'
-status: built
+status: done
 baseline_revision: 92d97e6320faeaada3e95eecb900b880fff7f60f
 route: oneshot
 route_source: auto
