@@ -1,0 +1,15 @@
+old
+["acceptance_criteria","actor","assignee","await_id","await_type","bonded_from","close_reason","closed_at","closed_by_session","comments","compacted_at","compacted_at_commit","compaction_level","created_at","created_by","defer_until","dependencies","description","design","due_at","ephemeral","estimated_minutes","event_kind","external_ref","heartbeat_at","id","is_blocked","is_template","issue_type","labels","lease_expires_at","lease_granted_node","metadata","mol_type","no_history","notes","original_size","owner","payload","pinned","priority","sender","source_formula","source_location","source_system","spec_id","started_at","status","storage_class","target","timeout","title","updated_at","waiters","wisp_type","work_type"]
+{"title":"choice","issue_type":"decision","estimated_minutes":null,"comment_count":0,"comments_omitted":null,"dependent_count":0}
+{"title":"demo","issue_type":"task","estimated_minutes":45,"comment_count":1,"comments_omitted":null,"dependent_count":1}
+["task","bug","feature","chore","epic","decision","spike","story","milestone"]
+["built_in_statuses","schema_version"]
+{"dolt_mode":"embedded","bd_version":"1.3.4","backend":"dolt"}
+new
+["acceptance_criteria","actor","arrival_seq","assignee","await_id","await_type","bonded_from","close_reason","closed_at","closed_by_session","comments","compacted_at","compacted_at_commit","compaction_level","created_at","created_by","defer_until","dependencies","description","design","due_at","ephemeral","estimated_minutes","event_kind","external_ref","heartbeat_at","id","is_blocked","is_template","issue_type","labels","lease_expires_at","lease_granted_node","metadata","mol_type","no_history","notes","original_size","owner","payload","pinned","priority","sender","source_formula","source_location","source_system","spec_id","started_at","status","storage_class","target","timeout","title","updated_at","waiters","wisp_type","work_type"]
+{"title":"choice","issue_type":"decision","estimated_minutes":null,"comment_count":0,"comments_omitted":null,"dependent_count":0}
+{"title":"demo","issue_type":"task","estimated_minutes":45,"comment_count":1,"comments_omitted":true,"dependent_count":1}
+["task","bug","feature","chore","epic","decision","spike","story","milestone"]
+["built_in_statuses","schema_version"]
+{"dolt_mode":"embedded","bd_version":"1.4.0","backend":"dolt"}
+{"error":"database schema is at v66; this bd requires v74 (8 pending migration(s)), and bd no longer migrates a database without explicit consent","human":true}

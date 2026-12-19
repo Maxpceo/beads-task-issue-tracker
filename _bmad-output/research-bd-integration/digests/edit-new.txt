@@ -1,0 +1,25 @@
+update lab-iwq --title renamed --description  --type task --status open --priority 2 --assignee  --set-labels alpha,beta --external-ref  --design  --acceptance  --notes  --parent
+rc=1
+{"title":null,"notes":null,"issue_type":null,"status":null}
+update lab-iwq --notes one
+rc=0
+{"title":"demo","notes":"one","issue_type":"task","status":"open"}
+update lab-iwq --notes two
+rc=1
+lab-iwq: --notes would replace existing notes; use --force to overwrite (or --append-notes to preserve history)
+{"error":"1 of 1 issues failed to update","failed":[{"id":"lab-iwq","error":"lab-iwq: --notes would replace existing nupdate lab-iwq --notes
+rc=1
+{"title":null,"notes":null,"issue_type":null,"status":null}
+update lab-iwq --notes one
+rc=0
+{"title":"demo","notes":"one","issue_type":"task","status":"open"}
+update lab-iwq --title changed --description  --type task --status open --priority 2 --assignee  --set-labels alpha,beta --external-ref  --design  --acceptance  --parent
+rc=0
+{"title":"changed","notes":"one","issue_type":"task","status":"open"}
+create normal --description  --type task --priority 3 --assignee  --external-ref  --design  --acceptance  --notes
+rc=0
+{"title":"normal","notes":null,"issue_type":"task","status":"open"}
+--if-assignee/--if-status guard (the precondition no longer held, nothing was
+      --if-assignee string           Apply the update only if the current assignee equals
+      --if-revision bd show --json   Apply the write only if the issue's current revision
+      --if-status string             Apply the update only if the current status equals th

@@ -1,0 +1,26 @@
+update lab-dw5 --title renamed --description  --type task --status open --priority 2 --assignee  --set-labels alpha,beta --external-ref  --design  --acceptance  --notes  --parent
+rc=0
+{"title":"renamed","notes":null,"issue_type":"task","status":"open"}
+update lab-dw5 --notes one
+rc=0
+{"title":"renamed","notes":"one","issue_type":"task","status":"open"}
+update lab-dw5 --notes two
+rc=0
+warning: lab-dw5: --notes replaced existing notes (use --append-notes to preserve history)
+{"title":"renamed","notes":"two","issue_type":"task","status":"open"}
+update lab-dw5 --notes
+rc=0
+warning: lab-dw5: --notes replaced existing notes (use --append-notes to preserve history)
+{"title":"renamed","notes":null,"issue_type":"task","status":"open"}
+update lab-dw5 --notes one
+rc=0
+{"title":"renamed","notes":"one","issue_type":"task","status":"open"}
+update lab-dw5 --title changed --description  --type task --status open --priority 2 --assignee  --set-labels alpha,beta --external-ref  --design  --acceptance  --parent
+rc=0
+{"title":"changed","notes":"one","issue_type":"task","status":"open"}
+create normal --description  --type task --priority 3 --assignee  --external-ref  --design  --acceptance  --notes
+rc=0
+{"title":"normal","notes":null,"issue_type":"task","status":"open"}
+--if-assignee/--if-status guard (the precondition no longer held, nothing was
+      --if-assignee string           Apply the update only if the current assignee equals
+      --if-status string             Apply the update only if the current status equals th

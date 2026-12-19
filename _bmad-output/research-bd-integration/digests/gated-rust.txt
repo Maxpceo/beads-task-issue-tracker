@@ -1,0 +1,4 @@
+old poll.json count 9
+computed ready ["blocked-by-human", "proposal-task", "in-review", "child", "parent", "changed", "normal"]
+new poll.json count 9
+computed ready ["blocked-by-human", "proposal-task", "in-review", "child", "parent", "changed", "normal"]

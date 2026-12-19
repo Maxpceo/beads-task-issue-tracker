@@ -1,0 +1,29 @@
+[{"category":"wip","name":"acceptance"},{"category":"wip","name":"review"}]
+["review","in-review"]
+["in-review","review",null]
+["changed","parent","child","normal"]
+notes_rc=0
+[
+  {
+    "id": "lab-38z",
+    "title": "in-review",
+    "status": "review",
+    "priority": 2,
+    "issue_type": "task",
+    "owner": "test@example.org",
+    "created_at": "2026-12-19T05:20:50Z",
+    "created_by": "Tester",
+    "updated_at": "2026-12-19T05:20:50Z"
+  }
+]
+⚠ Creating test issue in production database
+  Title: "test-claim" appears to be test data
+  Recommendation: Use isolated test database with --db
+    bd --db /tmp/test-beads create "test-claim"
+["assignee","created_at","created_by","heartbeat_at","id","issue_type","lease_expires_at","owner","priority","started_at","status","title","updated_at"]
+["assignee","comment_count","created_at","created_by","dependency_count","dependent_count","heartbeat_at","id","issue_type","lease_expires_at","owner","priority","revision","started_at","status","title","updated_at"]
+revision_rc=1
+Error: unknown flag: --if-revision
+"array"
+delete_rc=0
+56

@@ -1,0 +1,17 @@
+label add lab-0nd example rc=0
+[null,null,"added"]
+label remove lab-0nd example rc=0
+[null,null,"removed"]
+search scratch rc=0
+["lab-0nd","decision","open"]
+update lab-0nd --title Rename --type task rc=0
+["lab-0nd","task","open"]
+close lab-0nd rc=0
+["lab-0nd","task","closed"]
+delete lab-0nd --force rc=0
+["deleted","dependencies_removed","references_updated","schema_version"]
+["proposal","open"]
+["core_types","custom_types","schema_version","system_types"]
+[1,1,2,2]
+.beads/embeddeddolt/lab/.dolt/noms/manifest
+no-jsonl

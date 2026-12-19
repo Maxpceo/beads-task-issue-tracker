@@ -1,0 +1,32 @@
+old statuses Some(Error("missing field `custom_statuses`", line: 47, column: 1))
+old list.json count 5
+choice type=task comments=0 count=Some(0) blocks=None estimate=None
+demo type=task comments=0 count=Some(1) blocks=None estimate=None
+old show.json count 1
+demo type=task comments=0 count=Some(1) blocks=None estimate=None
+old full.json count 1
+demo type=task comments=1 count=Some(1) blocks=Some(["lab-i7y"]) estimate=None
+old export.jsonl count 5
+choice type=task comments=0 count=Some(0) blocks=None estimate=None
+demo type=task comments=1 count=Some(1) blocks=None estimate=None
+old choice.json count 1
+choice type=task comments=0 count=Some(0) blocks=None estimate=None
+old poll.json count 7
+computed ready ["in-review", "child", "parent", "changed", "normal"]
+choice type=task comments=0 count=Some(0) blocks=None estimate=None
+new statuses Some(Error("missing field `custom_statuses`", line: 47, column: 1))
+new list.json count 5
+choice type=task comments=0 count=Some(0) blocks=None estimate=None
+demo type=task comments=0 count=Some(1) blocks=None estimate=None
+new show.json count 1
+demo type=task comments=0 count=Some(1) blocks=None estimate=None
+new full.json count 1
+demo type=task comments=1 count=Some(1) blocks=Some(["lab-rbb"]) estimate=None
+new export.jsonl count 5
+choice type=task comments=0 count=Some(0) blocks=None estimate=None
+demo type=task comments=1 count=Some(1) blocks=None estimate=None
+new choice.json count 1
+choice type=task comments=0 count=Some(0) blocks=None estimate=None
+new poll.json count 7
+computed ready ["in-review", "child", "parent", "changed", "normal"]
+choice type=task comments=0 count=Some(0) blocks=None estimate=None

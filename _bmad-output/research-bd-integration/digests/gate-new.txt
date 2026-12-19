@@ -1,0 +1,4 @@
+["lab-v5q","open"]
+["lab-126","blocked-by-human","open",[{"issue_id":"lab-126","depends_on_id":"lab-v5q","type":"blocks","created_at":"2026-12-19T05:26:05Z","created_by":"Tester","metadata":"{}"}]]
+["changed","parent","child","proposal-task","normal"]
+["lab-v5q","awaiting"]

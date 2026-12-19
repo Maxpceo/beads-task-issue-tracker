@@ -1,0 +1,23 @@
+show
+["comment_count","comments_omitted","created_at","created_by","dependency_count","dependent_count","due_at","estimated_minutes","id","issue_type","labels","metadata","owner","priority","revision","status","title","updated_at"]
+full
+["comment_count","comments","created_at","created_by","dependency_count","dependent_count","dependents","due_at","estimated_minutes","id","issue_type","labels","metadata","owner","priority","revision","status","title","updated_at"]
+list
+["comment_count","comments_omitted","created_at","created_by","dependency_count","dependent_count","due_at","estimated_minutes","id","issue_type","labels","metadata","owner","priority","status","title","updated_at"]
+["_type","comment_count","comments","created_at","created_by","dependency_count","dependent_count","due_at","estimated_minutes","id","issue_type","labels","metadata","owner","priority","status","title","updated_at"]
+[["child","open"],["parent","open"],["later","deferred"],["choice","open"],["demo","open"]]
+[["demo","open"],["parent","open"],["child","open"]]
+{"dependent_count":1,"dependents":null,"dependents_omitted":null}
+["created_at","created_by","dependency_type","due_at","estimated_minutes","id","issue_type","labels","metadata","owner","priority","status","title","updated_at"]
+{
+  "depends_on_id": "lab-iwq",
+  "issue_id": "lab-a3w",
+  "schema_version": 1,
+  "status": "added",
+  "type": "duplicates"
+}
+{
+  "error": "dependency lab-a3w -\u003e lab-iwq already exists with type \"duplicates\" (requested \"replies-to\"); remove it first with 'bd dep remove' then re-add",
+  "schema_version": 1
+}
+Error: unknown flag: --to-dolt

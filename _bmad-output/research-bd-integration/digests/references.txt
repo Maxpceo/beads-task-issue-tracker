@@ -1,0 +1,52 @@
+683:- **Refusals before a schema migration no longer promise that reads keep
+1306:- **`bd serve`'s settings surface returns `400` for every key `config.yaml`
+1541:- **EXPERIMENTAL:** the http backend (`bd connect`, `"backend": "http"` in
+1550:- **Upgrade `bd serve` together with its clients:** a new client refuses,
+1554:- **`bd serve` behavior:** HTTP and library closes of a pinned issue or of
+1596:- **The `bd serve` settings surface no longer stores config.yaml-only keys.**
+2400:- **`bd serve`'s blocked-close refusal names the blockers.** A `409
+2443:- **A long-running schema migration now says so instead of going quiet**
+3450:- **Proxied-server workspaces and `bd serve` refuse a database whose schema is
+3533:- **Concurrent guarded deletes through `bd serve` have one winner.** A
+3945:- **`bd dolt push`, `bd dolt pull`, `bd sync` and auto-push no longer move
+4060:- **`bd export` and auto-export no longer write JSONL with relations silently
+4182:- **`bd dolt status`, `bd dolt show`, `bd context` and `bd doctor --fix`
+6021:- **`bd ready --explain` no longer reports a pinned dependency as a resolved
+6215:- **`bd context` resolves a workspace outside a git repository instead of
+8449:- **`bd dolt push` and `bd sync` no longer adopt a git-origin-derived Dolt
+8817:- **`bd reclaim` summarizes the leases its replica guard declined instead of
+8846:- **`bd ready --claim` now refuses a row cap under `--proxied-server`.** The
+9013:- **Incremental auto-export now actually takes the incremental path**
+9057:- **`bd delete` no longer wedges auto-export in server mode**
+9356:- **`bd serve` gets optional bearer authentication, and requires it beyond
+9438:- **`bd serve` answers a `Bd-Project-Id` header, and says so in
+9517:- **`bd serve` grows the write half of the agent loop** (v0 wire surface,
+10088:- **`bd serve` runs on a registered storage backend.** A downstream
+10158:- **`GET /v0/beads/context` and `bd context` no longer describe every
+10190:- **`bd serve` — the beads work surface over HTTP** (bd-serve v0). Automation
+10255:- **Replica-aware leases: `bd reclaim` no longer reverts a lease another
+10280:- **`bd sync` — one verb for the federation loop** (wy-jpd3.4). Every
+10685:- **`bd serve` publishes `GET /v0/beads/dependencies/cycles`** (bd-wfkbv). The
+11183:- **`bd ready --claim` honours the directory-label scope** (bd-s10oa). The
+11315:- **`bd dolt push` and `bd sync` no longer adopt a Dolt remote derived from
+11435:- **Work leases: claim-TTL, heartbeat, and reclaim for dead-worker recovery**
+11700:- **Mixed bd versions sharing one Dolt remote.** Pre-1.0.6 binaries record
+11744:- **Remote-migrate prevention gate.** `bd` now refuses to silently auto-apply pending schema migrations to an existing database that has a remote configured (in both server and embedded mode), a
+11821:- **JSONL auto-export and auto-staging are now opt-in.** Repositories that
+11888:- **JSONL auto-export shrink guard** - when opt-in `export.auto` is enabled,
+11897:- **Migrations run on a connection with no read timeout**, so large or slow schema migrations no longer fail under the default query timeout. ([#4154](https://github.com/gastownhall/beads/pull/4
+11977:- **`bd batch`** — Atomic multi-operation transactions across create/update/close/dep. All ops commit together or none do. ([PR #3165](https://github.com/gastownhall/beads/pull/3165))
+12005:- **Schema migration conflict** — Removed a conflicting column on the schema migration table; migration issue patched with test coverage. ([commits `f079786b`, `65dbdbf5`, `9aa9b82f`](https://gi
+12067:- **`bd ready --explain`** — Dependency-aware reasoning for why issues are or aren't ready. ([PR #2814](https://github.com/gastownhall/beads/pull/2814))
+12089:- **No-db command routing** — `bd context`, `bd dolt show`, etc. honor `--db` flag, `BEADS_DB` env, and external `dolt_data_dir` layouts. ([PR #2844](https://github.com/gastownhall/beads/pull/28
+12109:- **Embedded mode by default** — New installations now use embedded Dolt as the default storage backend, eliminating the need to run a separate Dolt server process. Existing server-mode installa
+12217:- **`--claim-next` flag** — `bd close --claim-next` auto-claims the next highest priority available issue after closing
+12253:- **`bd context` command** — new command for safe-first error guidance, surfacing relevant context when things go wrong (fix-merge [PR #2496](https://github.com/gastownhall/beads/pull/2496))
+12295:- **`bd export` crash** — fixed crash on zero-time timestamps and stale `bd sync` refs ([GH#2488](https://github.com/gastownhall/beads/issues/2488), [GH#2493](https://github.com/gastownhall/bead
+12323:- **Stale sync references purged** — comprehensive cleanup of `bd sync`, `bd import`, `--branch` refs across CLI help, setup generators, and docs ([GH#2522](https://github.com/gastownhall/beads/
+12458:- **Beads Classic SQLite backend** — the SQLite storage layer and all migration infrastructure have been removed. Dolt is the only backend. ([GH#87493ce](https://github.com/gastownhall/beads/com
+12601:- **JSONL sync pipeline** — the entire JSONL-based sync system (`bd sync`, git-portable mode, belt-and-suspenders mode) has been removed. Dolt-native push/pull via git remotes is the only sync m
+12649:- **Doctor lock false positive** — use `flock` probe for noms LOCK, remove stale `bd sync` references (#1981, #2007)
+12792:- **`bd sync` is now a no-op** — sync layer removed as Dolt handles persistence directly
+12888:- **Dolt is now the default backend** for new `bd init` projects. Existing SQLite projects are unaffected. `BEADS_DB` env var auto-detects SQLite.
+12892:- **`decision` built-in issue type** with aliases and help strings

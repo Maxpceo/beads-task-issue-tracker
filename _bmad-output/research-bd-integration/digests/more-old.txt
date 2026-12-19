@@ -1,0 +1,17 @@
+label add lab-rl3 example rc=0
+[null,null,"added"]
+label remove lab-rl3 example rc=0
+[null,null,"removed"]
+search scratch rc=0
+["lab-rl3","decision","open"]
+update lab-rl3 --title Rename --type task rc=0
+["lab-rl3","task","open"]
+close lab-rl3 rc=0
+["lab-rl3","task","closed"]
+delete lab-rl3 --force rc=0
+["deleted","dependencies_removed","references_updated","schema_version"]
+["proposal","open"]
+["core_types","custom_types","schema_version","system_types"]
+[1,1,2,2]
+.beads/embeddeddolt/lab/.dolt/noms/manifest
+no-jsonl

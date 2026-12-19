@@ -1,0 +1,473 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Tracker 2.5.2 и Beads 1.4</title><style>:root{color-scheme:light dark;--a:#12664b;--bg:#fff;--line:#cbd5da;--risk:#a33c10}body{max-width:980px;margin:auto;padding:1.2rem;font:17px/1.6 system-ui;overflow-wrap:anywhere;background:var(--bg)}article{padding:1em 0;scroll-margin-top:4rem}nav{background:var(--bg);position:sticky;top:0;padding:12px 0;border-bottom:1px solid var(--line);display:flex;gap:16px;flex-wrap:wrap;font-size:.92em}header,a,h2,summary{color:var(--a)}summary{cursor:pointer;font-weight:bold}td,th{border:1px solid var(--line);padding:.55rem;text-align:left;vertical-align:top}table{border-collapse:collapse;font-size:.94em;width:100%;table-layout:fixed}td:first-child,th:first-child{width:20%}h1,h2{line-height:1.2}code{font-size:.9em}b{color:var(--a)}.warning{color:var(--risk)}#audit>p:first-of-type{border-left:4px solid var(--a);padding:1rem;background:color-mix(in srgb,var(--a) 6%,transparent)}@media(prefers-color-scheme:dark){:root{--bg:#141919;--line:#475458;--a:#83dfbd;--risk:#ffb284}}@media(max-width:620px){body{font-size:15px}table,tbody,tr,td{display:block;width:auto!important}tr{margin-bottom:1rem}thead{display:none}nav{gap:10px}}</style><header>Аудит совместимости · 19.12.2026 YEKT · 1.3.4 и 1.4.0 · проверка кода и CLI</header><nav><a href="#audit">Выводы</a><a href="#matrix">Матрица</a><a href="#code">Код</a><a href="#sources">Источники</a></nav><article id="audit"><h1>Нужно ли обновлять Tracker для нового bd?</h1>
+<p><strong>Да. Сначала защитить сохранение и чтение данных, затем расширять интерфейс.</strong> Рекомендация на 19.12.2026: пока оставить установленный bd 1.3.4. Версия 2.5.2 исправила чтение metadata, но не закрыла другие несовместимости. В новом bd 1.4.0 есть дополнительный барьер: даже чтение старой базы требует согласия на необратимое обновление её структуры.</p>
+<p><a href="#matrix">Матрица 121 команды и 57 полей</a> · <a href="#code">Карта кода с привязкой к строкам</a> · <a href="claims.md">Источники и журнал</a></p>
+<h2>Как проверялось</h2>
+<p>Tracker v2.5.2, main, 6dc690f. На macOS arm64 проверены установленный bd 1.3.4 и отдельный официальный бинарный файл 1.4.0, контрольная сумма SHA-256 сверена с checksums.txt релиза. Два временных Git-репозитория, отдельный HOME, встроенный Dolt. Временная база 1.3.4 также открывалась для чтения через 1.4.0 без миграции. Системный bd не заменялся. Рабочие проекты не мигрировали.</p>
+<p><strong>Метки доказательств:</strong> «опыт» — реальный CLI и/или извлечённые без изменения функции Rust; «код» — проверенный путь приложения, не щелчки в WebView; «риск» — выявлена предпосылка, но вред на данных пользователя не наблюдался. Запускался отдельный тестовый бинарник с моделями, парсерами, transform_issue и compute_ready_from из lib.rs (337–499, 546–560, 639–993, 2788–2863), с заменой макросов журналирования. Версии 0.x–1.2 исследованы по источникам, не исполнялись. Не проверены сетевые серверы, Windows/Linux, br, все комбинации флагов и реальное восстановление из резервной копии. Срез не является сертификацией всех команд.</p>
+<h2>Что изменилось в Beads</h2>
+<table>
+<thead>
+<tr>
+<th>Этап</th>
+<th>Изменение и следствие для приложения</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://github.com/gastownhall/beads/blob/v1.4.0/CHANGELOG.md#L12884">0.50</a>–<a href="https://github.com/gastownhall/beads/blob/v1.4.0/CHANGELOG.md#L12458">0.58</a></td>
+<td>Dolt стал стандартом для новых проектов, появился decision. В 0.56 убран старый <a href="https://github.com/gastownhall/beads/blob/v1.4.0/CHANGELOG.md#L12599">JSONL sync</a>, в <a href="https://github.com/gastownhall/beads/blob/v1.4.0/CHANGELOG.md#L12477">0.57</a> появились команды резервирования и флаги metadata, в 0.58 убран старый слой SQLite. Не путать открытие старых проектов с обновлением схемы Dolt.</td>
+</tr>
+<tr>
+<td><a href="https://github.com/gastownhall/beads/blob/v1.4.0/CHANGELOG.md#L12253">0.60</a>–<a href="https://github.com/gastownhall/beads/blob/v1.4.0/CHANGELOG.md#L12053">1.0</a></td>
+<td>bd context, <a href="https://github.com/gastownhall/beads/blob/v1.4.0/CHANGELOG.md#L12109">встроенный Dolt</a>, таблицы пользовательских типов и статусов, spike/story/milestone, ready --explain, graph check. Приложение уже знает эти три типа и распознаёт часть встроенных баз.</td>
+</tr>
+<tr>
+<td><a href="https://github.com/gastownhall/beads/blob/v1.4.0/CHANGELOG.md#L11977">1.0.x</a>–<a href="https://github.com/gastownhall/beads/blob/v1.4.0/CHANGELOG.md#L11574">1.1</a></td>
+<td>Пакетные операции batch, смена политики <a href="https://github.com/gastownhall/beads/blob/v1.4.0/CHANGELOG.md#L11821">автоэкспорта</a>, явные ограничения миграций вместо молчаливого обновления. JSONL нельзя считать постоянно обновляемым снимком.</td>
+</tr>
+<tr>
+<td><a href="https://github.com/gastownhall/beads/blob/v1.4.0/CHANGELOG.md#L9280">1.2.2</a>–<a href="https://github.com/gastownhall/beads/blob/v1.4.0/CHANGELOG.md#L8412">1.3</a></td>
+<td>1.2.2 — восстановительный выпуск от 1.1.2, не все ранние анонсы 1.2 применимы. В линии к 1.3 появились <a href="https://github.com/gastownhall/beads/blob/v1.4.0/CHANGELOG.md#L11435">захват с таймером</a>, <a href="https://github.com/gastownhall/beads/blob/v1.4.0/CHANGELOG.md#L9448">журнал событий</a>, <a href="https://github.com/gastownhall/beads/blob/v1.4.0/CHANGELOG.md#L10280">новый sync для репликации</a>, HTTP API, проверка правил закрытия при смене статуса. <a href="https://github.com/gastownhall/beads/releases/tag/v1.3.4">1.3.4</a> — установленная версия.</td>
+</tr>
+<tr>
+<td><a href="https://github.com/gastownhall/beads/blob/v1.4.0/CHANGELOG.md#L1102">1.4.0</a>, 10.12.2026</td>
+<td>Схема 74, Dolt 2.6.0+, новые ограничения записи заметок, проверка revision для update/close/delete, версионная история по включению, экспериментальный HTTP-клиент connect. <a href="digests/flags.txt">Сравнение флагов</a>.</td>
+</tr>
+</tbody>
+</table>
+<h2>P0 — безопасность данных и честный результат</h2>
+<ol>
+<li><strong>Обновление базы — опыт.</strong> На тестовой базе 1.3.4 команда list из 1.4.0 вернула код 1, схема 66 → 74, human_decision_required=true. Это не повреждение базы. <a href="digests/schema.txt">Результат</a> · <a href="https://github.com/gastownhall/beads/releases/tag/v1.4.0">официальный порядок обновления</a>. У приложения есть другая миграция: из старого хранилища в Dolt. Для уже распознанного Dolt она возвращает «уже используется». Флаг migrate --to-dolt отсутствует в обоих CLI; в старой ветке при соблюдении условий возможна <a href="https://github.com/Maxpceo/beads-task-issue-tracker/blob/6dc690fab171ec5201adb491598b4905efe50660/src-tauri/src/lib.rs#L2105-L2165">очистка каталога до вызова команды</a>. Это риск для ошибочно классифицированных проектов, не свидетельство удаления. Разделить диагностику, восстановление, перенос и смену схемы. Не устанавливать переменные согласия и не запускать автоматический ремонт.</li>
+<li><strong>Ложное подтверждение — опыт + код.</strong> Одна и та же форма с пустым --notes: <a href="digests/edit-old.txt">1.3.4</a> код 0, <a href="digests/edit-new.txt">1.4.0</a> код 1, заголовок не поменялся. В 1.4.0 явная очистка — --clear-notes; замена отличающегося непустого текста без согласия отклоняется. <a href="https://github.com/gastownhall/beads/blob/v1.4.0/CHANGELOG.md#L1349">Изменение поведения</a>. Иногда JSON ошибки приходит только в stdout, а <a href="https://github.com/Maxpceo/beads-task-issue-tracker/blob/6dc690fab171ec5201adb491598b4905efe50660/src-tauri/src/lib.rs#L1496-L1512">обработчик</a> читает только stderr при ненулевом коде. <a href="https://github.com/Maxpceo/beads-task-issue-tracker/blob/6dc690fab171ec5201adb491598b4905efe50660/app/composables/useIssues.ts#L613-L639">updateIssue</a> возвращает null, а <a href="https://github.com/Maxpceo/beads-task-issue-tracker/blob/6dc690fab171ec5201adb491598b4905efe50660/app/pages/index.vue#L802-L809">форма</a> повторно запрашивает карточку и сообщает об успехе. Отправлять только изменившиеся поля, сохранять ввод при отказе, показывать причину и не подставлять --force.</li>
+<li><b class="warning">Изменение типа — опыт + риск.</b> В обоих CLI есть девять основных типов, четыре системных и настраиваемые типы. В Rust <a href="https://github.com/Maxpceo/beads-task-issue-tracker/blob/6dc690fab171ec5201adb491598b4905efe50660/src-tauri/src/lib.rs#L653-L660">список из восьми</a>; decision превратился в task при чтении, а <a href="https://github.com/Maxpceo/beads-task-issue-tracker/blob/6dc690fab171ec5201adb491598b4905efe50660/app/components/details/IssueForm.vue#L167-L182">форма</a> отправляет тип даже при правке заголовка. Отдельная команда с таким типом действительно <a href="digests/more-old.txt">переписала тестовую запись</a>. Не утверждаю, что искажены реальные записи. Хранить исходный тип, получать справочник через bd types, неизвестное значение не переписывать.</li>
+<li><b class="warning">Очистка вложений — риск.</b> После удаления задачи запускается <a href="https://github.com/Maxpceo/beads-task-issue-tracker/blob/6dc690fab171ec5201adb491598b4905efe50660/app/composables/useIssues.ts#L714-L717">фоновая очистка</a>. В <a href="https://github.com/Maxpceo/beads-task-issue-tracker/blob/6dc690fab171ec5201adb491598b4905efe50660/src-tauri/src/lib.rs#L4851-L4883">проверке владельца</a> используется list --all --limit=0 и парсер, пропускающий неразобранные строки. В опыте <a href="digests/gate-new.txt">существующий gate</a> был в export и list --include-gates, но не в обычном --all. При наличии его каталога он может быть сочтён чужим. Файлы ради проверки не удалялись. Не удалять по отсутствию в такой выборке; подтверждать отсутствие каждой записи, при ошибке пропускать очистку.</li>
+</ol>
+<h2>P1 — точность карточек и дашборда</h2>
+<ul>
+<li><b>Опыт: Ready.</b> В одинаковых сценариях bd ready --limit=0 вернул 5 задач, <a href="digests/gated-rust.txt">функция приложения</a> — 7. Лишние: review категории wip и задача за открытым human gate. <a href="digests/gate-old.txt">1.3.4</a> · <a href="digests/gate-new.txt">1.4.0</a>. При опросе передаётся пустая карта категорий, неизвестный статус считается active, отсутствующий блокировщик — closed. Отдельный прямой вызов ready есть, но без снятия лимита. Использовать авторитетный список ID от CLI с явным лимитом и единым набором пользовательских фильтров. Сравнить первую загрузку, пересчёт и обновление.</li>
+<li><b>Опыт: комментарии и связи.</b> Обычный show вернул comment_count=1 и не вернул массив comments; аналогично с dependents. Код получил ноль комментариев и не показал, что задача блокирует другую. С --include-comments --include-dependents получили один комментарий и обратную связь. <a href="digests/rust.txt">Сравнение Rust</a> · <a href="https://github.com/gastownhall/beads/blob/v1.4.0/cmd/bd/show.go#L331-L334">исходник bd</a>. Догружать при открытии, где флаги доступны; не выдавать «не загружено» за «нет». Обычная иерархия по суффиксам частично восстанавливается отдельно.</li>
+<li><b>Опыт: оценка.</b> <a href="digests/schema.txt">45 минут</a> записались в estimated_minutes, а приложение ждёт estimate и получило None. Принять оба имени, проверить повторное открытие и очистку.</li>
+<li><b>Опыт + код: статусы.</b> Без пользовательских статусов <a href="https://github.com/gastownhall/beads/blob/v1.4.0/cmd/bd/statuses.go#L85">bd опускает ключ</a>, Rust требует custom_statuses. Воспроизведено на обеих версиях; запасной список маскирует проблему. При наличии review и acceptance обе категории wip приходят. Форма содержит <a href="https://github.com/Maxpceo/beads-task-issue-tracker/blob/6dc690fab171ec5201adb491598b4905efe50660/app/components/details/IssueForm.vue#L125-L133">семь статичных вариантов</a>, а <a href="https://github.com/Maxpceo/beads-task-issue-tracker/blob/6dc690fab171ec5201adb491598b4905efe50660/app/utils/workflow-statuses.ts#L8-L13">KPI ревью</a> знает другие четыре имени. Разделять категорию готовности и смысл этапа: из wip не следует, что acceptance — ревью. Не задавать семантику проекта глобально.</li>
+<li><strong>Код: спецификация.</strong> Поле specId есть в форме и адаптере, но <a href="https://github.com/Maxpceo/beads-task-issue-tracker/blob/6dc690fab171ec5201adb491598b4905efe50660/app/pages/index.vue#L779-L794">создание</a> не переносит его в запрос. Не смешивать с отдельной ошибкой загрузки оценок.</li>
+<li><b class="warning">Код + риск: обновление.</b> В лаборатории нет issues.jsonl; manifest находится в embeddeddolt/lab/.dolt/noms/manifest, а <a href="https://github.com/Maxpceo/beads-task-issue-tracker/blob/6dc690fab171ec5201adb491598b4905efe50660/src-tauri/src/lib.rs#L3209-L3268">резервная проверка времени</a> ищет его выше. Рекурсивный наблюдатель есть, поэтому постоянное зависание не доказано. Проверить внешнюю запись, редиректы и работу без наблюдателя; использовать bd context для установления реального проекта. Не выдавать пропущенный для Dolt <a href="https://github.com/Maxpceo/beads-task-issue-tracker/blob/6dc690fab171ec5201adb491598b4905efe50660/src-tauri/src/lib.rs#L1787-L1793">вызов sync</a> за синхронизацию с сервером. Не запускать новый sync автоматически при чтении: он может передавать изменения.</li>
+</ul>
+<h2>P2 — новые возможности, не обязательные для исправления</h2>
+<ul>
+<li><strong>Совместная правка.</strong> 1.4.0 поддерживает --if-revision, а 1.3.4 — нет, хотя show уже отдаёт revision. Тест устаревшей версии вернул код 13, без записи. Возможности надо проверять отдельно для каждой операции: <a href="https://github.com/gastownhall/beads/blob/v1.4.0/cmd/bd/update_input.go#L278-L294">защита изменения полей не распространяется на все изменения меток и родителя</a>. Для старых версий учитывать --if-status и --if-assignee. Защиту от перезаписи желательно включить уже в первом исправлении там, где она доступна.</li>
+<li><strong>Контроль агентов.</strong> Отображать исполнителя, heartbeat_at и lease_expires_at, отличать назначение от атомарного --claim. Не продлевать и не снимать чужие захваты автоматически. <a href="digests/workflow-old.txt">Два ответа</a> · <a href="digests/workflow-new.txt">новая версия</a>.</li>
+<li><strong>Сроки и история.</strong> due_at и defer_until, причины блокировки, история изменений, поиск по metadata, безопасное добавление заметки. Закрепление в приложении сейчас <a href="https://github.com/Maxpceo/beads-task-issue-tracker/blob/6dc690fab171ec5201adb491598b4905efe50660/app/composables/usePinnedIssues.ts#L7">локальное</a>, не флаг pinned в bd.</li>
+<li><strong>Не обязательны:</strong> собственный сервер, замена CLI на HTTP, визуальное администрирование Dolt, репликация, произвольный SQL, изменение настроек агентов. Журнал events и versions могут быть отключены. Переход на экспериментальный HTTP не решит ошибки модели данных.</li>
+</ul>
+<h2>Проверки перед переходом</h2>
+<ol>
+<li>Воспроизвести на 1.3.4 и 1.4.0 в CI: JSON list/show/ready, JSONL export, простые и пользовательские статусы, неизвестный тип, пустые поля, комментарии, обратные зависимости, gate, просроченная revision. Сохранить регрессии metadata. Включить контроль схемы bd schema, но и тесты фактического вывода: схема issue не описывает все ответы команд.</li>
+<li>Проверить в Tauri правку только заголовка, отказ CLI с JSON в stdout, отсутствие сообщения об успехе при отказе, неприкосновенность вложений и совпадение Ready. Сохранить проверку старых JSONL и Dolt без глобальных новых флагов.</li>
+<li><strong>До смены установленной версии</strong> остановить писателей, сделать полноценные внешние копии старым bd и проверить восстановление отдельно. JSONL и автоматическая копия внутри .beads не заменяют откат. Согласовать версии всех клиентов и серверов; для внешнего Dolt проверить 2.6.0+. Решение об односторонней миграции — только владельца. Сначала проверять на копии. Не смешивать старый и новый CLI на мигрированной базе.</li>
+</ol>
+<h2>Источники и границы</h2>
+<p>Официальные источники Gastown Hall: <a href="https://github.com/gastownhall/beads/releases/tag/v1.4.0">релиз 1.4.0</a>, <a href="https://github.com/gastownhall/beads/blob/v1.4.0/CHANGELOG.md#L10">CHANGELOG на теге</a>, <a href="https://github.com/gastownhall/beads/blob/v1.4.0/cmd/bd/types.go#L137">типы</a>, <a href="https://github.com/gastownhall/beads/blob/v1.4.0/internal/types/types.go#L46">модель</a>, <a href="digests/release-dates.txt">даты релизов</a>. Доступ и опыты: 19.12.2026 YEKT. <a href="https://github.com/Maxpceo/beads-task-issue-tracker/tree/6dc690f">Код Tracker</a>, <a href="digests/rust.txt">протокол проверки</a>. old = 1.3.4, new = 1.4.0. При следующем обновлении bd повторить сравнение help, schema, матрицу чтения и записи, сверить версии хранилищ. При изменении приложения заново проверить привязки к строкам.</p>
+</article><article id="matrix"><h1>Матрица совместимости Tracker 2.5.2</h1>
+<p>Срез на 19.12.2026. Сравнение настольного интерфейса и адаптера с публичной справкой CLI, а не процент соответствия всему продукту. Группы объединяют эквивалентные действия: например, tag выполняется через label. Статус относится к указанной функции, а не ко всем флагам команды.</p>
+<p>🟢 Поддержан описанный сценарий · 🟡 частично · 🐛 выявлено расхождение или риск (см. пояснение) · 🔴 отдельной поддержки не найдено · ⚪ служебная функция, не обязательная в интерфейсе.</p>
+<h2>Команды</h2>
+<p>В <a href="digests/commands.txt">корневой справке</a> 119 имен для bd 1.3.4 и 121 для 1.4.0, включая help и сокращения. Новые относительно 1.3.4 — connect и versions. Ниже каждое имя 1.4.0 представлено один раз. Вложенные команды и скрытые флаги не подсчитывались. Наличие отдельных кнопок не проверялось запуском WebView: выводы о покрытии сделаны по <a href="#code">исходникам приложения</a>, команды из лабораторных сценариев запускались отдельно.</p>
+<table>
+<thead>
+<tr>
+<th>Статус</th>
+<th>Группа</th>
+<th>Что проверено или чего не хватает</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>🟢</td>
+<td><code>version</code></td>
+<td>Версия CLI через --version; не гарантия совместимости схемы.</td>
+</tr>
+<tr>
+<td>🟢</td>
+<td><code>label</code>, <code>tag</code></td>
+<td>Добавление и снятие меток проверены через label.</td>
+</tr>
+<tr>
+<td>🟡</td>
+<td><code>create</code>, <code>q</code>, <code>create-form</code></td>
+<td>Обычные задачи и дочерние элементы; нет полного набора полей, пакетного ввода, отдельных режимов q и create-form.</td>
+</tr>
+<tr>
+<td>🐛</td>
+<td><code>edit</code>, <code>update</code></td>
+<td>Редактор пересылает всю форму, включая пустые заметки и подменённый тип.</td>
+</tr>
+<tr>
+<td>🟡</td>
+<td><code>assign</code>, <code>priority</code></td>
+<td>Поля доступны, но это не атомарный захват и не защита от параллельной правки.</td>
+</tr>
+<tr>
+<td>🟡</td>
+<td><code>close</code>, <code>reopen</code></td>
+<td>Закрытие работает, причина не передаётся, смена статуса не равна отдельной команде reopen.</td>
+</tr>
+<tr>
+<td>🐛</td>
+<td><code>delete</code></td>
+<td>Удаление работает, риск при последующей фоновой очистке чужих папок.</td>
+</tr>
+<tr>
+<td>🐛</td>
+<td><code>comment</code>, <code>comments</code>, <code>show</code></td>
+<td>Запись комментария есть. Чтение карточки не запрашивает массивы с телами и обратными связями.</td>
+</tr>
+<tr>
+<td>🐛</td>
+<td><code>list</code>, <code>export</code></td>
+<td>Разные выборки. Export — внутреннее чтение, не пользовательский мастер выгрузки.</td>
+</tr>
+<tr>
+<td>🟡</td>
+<td><code>search</code></td>
+<td>Поиск по тексту, не полноценный конструктор запросов.</td>
+</tr>
+<tr>
+<td>🐛</td>
+<td><code>statuses</code>, <code>types</code></td>
+<td>Обязательное поле custom_statuses; типы заданы статически, decision теряется.</td>
+</tr>
+<tr>
+<td>🐛</td>
+<td><code>ready</code>, <code>blocked</code></td>
+<td>Фактические расхождения с ready. Статус и вычисляемая блокировка не тождественны.</td>
+</tr>
+<tr>
+<td>🟡</td>
+<td><code>status</code>, <code>count</code></td>
+<td>Локальные счётчики и отдельные запросы, не весь summary.</td>
+</tr>
+<tr>
+<td>🟡</td>
+<td><code>dep</code>, <code>link</code>, <code>children</code>, <code>epic</code></td>
+<td>Создание и удаление связей, вложенность и группировка; нет полного набора операций над эпиками.</td>
+</tr>
+<tr>
+<td>🟡</td>
+<td><code>defer</code>, <code>undefer</code></td>
+<td>Есть deferred, нет даты автоматического возврата.</td>
+</tr>
+<tr>
+<td>🟡</td>
+<td><code>duplicate</code>, <code>supersede</code></td>
+<td>Есть одноимённые типы связей, не специализированные операции.</td>
+</tr>
+<tr>
+<td>🔴</td>
+<td><code>gate</code></td>
+<td>Ожидания могут попадать в export, но нет полноценного представления и управления.</td>
+</tr>
+<tr>
+<td>🔴</td>
+<td><code>heartbeat</code>, <code>reclaim</code>, <code>unclaim</code></td>
+<td>Не отображается срок захвата и нет явного управления занятостью.</td>
+</tr>
+<tr>
+<td>🔴</td>
+<td><code>state</code>, <code>set-state</code>, <code>note</code></td>
+<td>Нет выделенных действий для оперативного состояния и безопасного дописывания заметок.</td>
+</tr>
+<tr>
+<td>🔴</td>
+<td><code>history</code>, <code>versions</code>, <code>diff</code>, <code>events</code>, <code>provenance</code>, <code>audit</code></td>
+<td>Нет полноценной истории bd; локальные уведомления не заменяют журнал.</td>
+</tr>
+<tr>
+<td>🔴</td>
+<td><code>graph</code>, <code>query</code>, <code>lint</code>, <code>stale</code>, <code>find-duplicates</code>, <code>duplicates</code>, <code>orphans</code>, <code>rename</code></td>
+<td>Не найден выделенный сценарий в проверенном desktop-пути.</td>
+</tr>
+<tr>
+<td>🐛</td>
+<td><code>migrate</code></td>
+<td>Переход между хранилищами по старому флагу, не согласование версий схемы Dolt.</td>
+</tr>
+<tr>
+<td>🟡</td>
+<td><code>doctor</code>, <code>init</code>, <code>import</code></td>
+<td>Служебное восстановление и перенос; не универсальная поддержка этих команд.</td>
+</tr>
+<tr>
+<td>🟡</td>
+<td><code>sync</code></td>
+<td>Для распознанного Dolt пропускается, прежняя логика для других хранилищ.</td>
+</tr>
+<tr>
+<td>🔴</td>
+<td><code>context</code>, <code>where</code>, <code>info</code>, <code>ping</code>, <code>schema</code></td>
+<td>Нет опоры на эти контракты в исследованном пути.</td>
+</tr>
+<tr>
+<td>🔴</td>
+<td><code>backup</code>, <code>conflicts</code></td>
+<td>Нет штатного управления копиями и конфликтами из карточек.</td>
+</tr>
+<tr>
+<td>⚪</td>
+<td><code>serve</code>, <code>connect</code>, <code>batch</code></td>
+<td>Способы интеграции, а не три обязательные кнопки.</td>
+</tr>
+<tr>
+<td>⚪</td>
+<td><code>merge-slot</code>, <code>promote</code>, <code>swarm</code>, <code>cook</code>, <code>formula</code>, <code>mol</code>, <code>mail</code>, <code>ship</code>, <code>todo</code></td>
+<td>Специализированные рабочие процессы и сокращения; важнее безопасно читать их данные.</td>
+</tr>
+<tr>
+<td>⚪</td>
+<td><code>admin</code>, <code>branch</code>, <code>compact</code>, <code>dolt</code>, <code>federation</code>, <code>flatten</code>, <code>gc</code>, <code>prune</code>, <code>purge</code>, <code>recompute-blocked</code>, <code>rename-prefix</code>, <code>restore</code>, <code>sql</code>, <code>vc</code>, <code>worktree</code></td>
+<td>Администрирование, репликация, обслуживание хранилищ.</td>
+</tr>
+<tr>
+<td>⚪</td>
+<td><code>ado</code>, <code>github</code>, <code>gitlab</code>, <code>jira</code>, <code>linear</code>, <code>notion</code>, <code>repo</code></td>
+<td>Внешние интеграции; external_ref не заменяет синхронизацию.</td>
+</tr>
+<tr>
+<td>⚪</td>
+<td><code>bootstrap</code>, <code>completion</code>, <code>config</code>, <code>forget</code>, <code>help</code>, <code>hooks</code>, <code>human</code>, <code>init-safety</code>, <code>kv</code>, <code>memories</code>, <code>metrics</code>, <code>migrate-personal</code>, <code>onboard</code>, <code>preflight</code>, <code>prime</code>, <code>quickstart</code>, <code>recall</code>, <code>remember</code>, <code>rules</code>, <code>setup</code>, <code>upgrade</code></td>
+<td>Окружение CLI, настройки, память и помощь.</td>
+</tr>
+</tbody>
+</table>
+<h2>Поля задач</h2>
+<p><a href="digests/schema.txt">bd schema → types.issue.properties</a>: 56 полей в 1.3.4, 57 в 1.4.0. Сопоставлены с <a href="https://github.com/Maxpceo/beads-task-issue-tracker/blob/6dc690f/src-tauri/src/lib.rs#L372-L462">BdRawIssue и Issue</a>. Это схема одной записи, не объединение всех ответов CLI. Наличие поля в модели не означает, что оно доступно для редактирования.</p>
+<table>
+<thead>
+<tr>
+<th>Статус</th>
+<th>Группа</th>
+<th>Что проверено или чего не хватает</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>🟢</td>
+<td><code>id</code>, <code>title</code>, <code>description</code>, <code>priority</code>, <code>assignee</code>, <code>labels</code>, <code>created_at</code>, <code>updated_at</code>, <code>closed_at</code>, <code>started_at</code>, <code>close_reason</code>, <code>external_ref</code>, <code>design</code>, <code>acceptance_criteria</code></td>
+<td>Есть в преобразованной модели. Приоритеты P0–P4.</td>
+</tr>
+<tr>
+<td>🟢</td>
+<td><code>metadata</code></td>
+<td>Строка или объект → текст; не полноценный редактор ключей.</td>
+</tr>
+<tr>
+<td>🟡</td>
+<td><code>notes</code>, <code>spec_id</code></td>
+<td>Чтение есть; см. проблемы записи.</td>
+</tr>
+<tr>
+<td>🐛</td>
+<td><code>issue_type</code>, <code>status</code></td>
+<td>Статус сохраняется, но расчёт категорий неполон; тип подменяется.</td>
+</tr>
+<tr>
+<td>🐛</td>
+<td><code>estimated_minutes</code>, <code>comments</code></td>
+<td>Оценка не читается; для комментариев зависит от способа загрузки.</td>
+</tr>
+<tr>
+<td>🟡</td>
+<td><code>dependencies</code></td>
+<td>Обрабатываются, но не все связанные записи входят в выборку.</td>
+</tr>
+<tr>
+<td>🔴</td>
+<td><code>owner</code>, <code>created_by</code></td>
+<td>Десериализуются, не перенесены в основную модель Issue.</td>
+</tr>
+<tr>
+<td>🔴</td>
+<td><code>due_at</code>, <code>defer_until</code></td>
+<td>Нет сроков и времени возврата.</td>
+</tr>
+<tr>
+<td>🔴</td>
+<td><code>heartbeat_at</code>, <code>lease_expires_at</code>, <code>lease_granted_node</code>, <code>closed_by_session</code></td>
+<td>Нет данных о сроке и источнике захвата.</td>
+</tr>
+<tr>
+<td>🔴</td>
+<td><code>is_blocked</code>, <code>pinned</code></td>
+<td>Вычисленная блокировка и локальные закрепления не эквивалентны полям bd.</td>
+</tr>
+<tr>
+<td>🔴</td>
+<td><code>is_template</code>, <code>ephemeral</code>, <code>storage_class</code>, <code>work_type</code>, <code>mol_type</code>, <code>wisp_type</code>, <code>source_formula</code></td>
+<td>Не различаются в модели.</td>
+</tr>
+<tr>
+<td>🔴</td>
+<td><code>await_id</code>, <code>await_type</code>, <code>timeout</code>, <code>waiters</code></td>
+<td>Нет полноценного описания ожидания.</td>
+</tr>
+<tr>
+<td>⚪</td>
+<td><code>actor</code>, <code>event_kind</code>, <code>payload</code>, <code>sender</code>, <code>target</code>, <code>arrival_seq</code></td>
+<td>События и служебные поля, arrival_seq добавлено относительно 1.3.4.</td>
+</tr>
+<tr>
+<td>⚪</td>
+<td><code>bonded_from</code>, <code>compacted_at</code>, <code>compacted_at_commit</code>, <code>compaction_level</code>, <code>no_history</code>, <code>original_size</code>, <code>source_location</code>, <code>source_system</code></td>
+<td>Происхождение, история и обслуживание.</td>
+</tr>
+</tbody>
+</table>
+<p>Дополнения в конкретных ответах: revision, comments_omitted, comment_count, dependent_count, dependency_count, dependents, parent, schema_version. Счётчики и иерархия читаются частично; нет контроля версии записи и признака, что массив комментариев намеренно опущен. <a href="digests/probe-new.txt">Сравнение show/list/export</a>.</p>
+<h2>Что изменилось в справке между 1.3.4 и 1.4.0</h2>
+<p>Сравнение имён длинных флагов в create, show, list, update, close, search, label, comments, dep, delete, export, ready, status, statuses, types, context, sync, migrate. Добавлены: show — comments-tail (текстовый вывод); list — include-comments; ready — flat; update — clear-notes и if-revision; close и delete — if-revision. Существующие флаги тоже меняют смысл: например, notes. Отсутствие разницы в названиях не гарантирует совместимость.</p>
+</article><article id="code"><h1>Интеграция с Beads в Tracker 2.5.2</h1>
+<p>См. также <a href="#audit">выводы аудита</a> и <a href="#matrix">матрицу команд</a>.</p>
+<h2>Краткие выводы</h2>
+<p>В настольном приложении интерфейс передаёт запросы через Tauri в Rust, а тот запускает CLI <a href="#src-1">[1]</a>. Приложение определяет хранилище по файлам проекта (§ 1). Для списка, карточки и опроса используются разные запросы (§ 2). При сохранении форма повторно передаёт значения полей, а ошибка не всегда останавливает уведомление об успехе (§ 3). При удалении проверяется не весь набор записей (§ 5 и «Пересечения»). Тесты в репозитории моделируют вывод; сравнение с настоящими ответами bd <a href="#src-2">[2]</a> <a href="#src-3">[3]</a> вынесено в отдельный аудит.</p>
+<h2>Вопросы</h2>
+<ol>
+<li>Как определяются версия CLI, хранилище, миграция и изменения базы?</li>
+<li>Как задачи и их поля попадают из list, export, show, ready в приложение?</li>
+<li>Как выполняются создание, редактирование, закрытие, комментарии и действия исполнителей?</li>
+<li>Как интерфейс определяет статусы, типы, приоритеты, фильтры и счётчики?</li>
+<li>Как приложение представляет зависимости, иерархию и прочие команды bd?</li>
+<li>Как тесты проверяют соответствие контрактам bd?</li>
+</ol>
+<h2>1. CLI, хранилище, миграция, изменения БД</h2>
+<ul>
+<li><strong>Версия CLI.</strong> Tauri запускает <code>--version</code> из временного каталога, определяет клиент <code>bd</code>/<code>br</code>, разбирает версию и кеширует результат. Ошибка запуска или разбора даёт <code>None</code>. <code>src-tauri/src/lib.rs:1210 (get_cli_client_info) @ 6dc690f</code>.</li>
+<li><strong>Ключевой факт: версия CLI не определяет фактическое хранилище проекта.</strong> Для <code>br</code> и <code>bd &lt; 0.50</code> Dolt исключён. Иначе проверяются <code>.dolt/</code>, <code>embeddeddolt/</code> либо сочетание <code>backend: dolt</code> в <code>metadata.json</code> и <code>dolt/&lt;name&gt;/.dolt/</code>. <code>src-tauri/src/lib.rs:1355 (project_uses_dolt) @ 6dc690f</code>.</li>
+<li><strong>Необходимость миграции.</strong> Только для <code>bd ≥ 0.50</code>, если Dolt ещё не обнаружен, но существует незавершённый <code>dolt/</code>, непустой JSONL или <code>beads.db</code>. Пустой проект миграции не требует. <code>src-tauri/src/lib.rs:1999 (bd_check_needs_migration) @ 6dc690f</code>.</li>
+<li><strong>Выполнение.</strong> Проверяются каталог и версия, удаляется незавершённый <code>dolt/</code>, запускается <code>bd migrate --to-dolt --yes</code>. При неудаче — <code>init</code> и импорт JSONL; без данных — только <code>init</code>. <code>src-tauri/src/lib.rs:2087 (bd_migrate_to_dolt) @ 6dc690f</code>.</li>
+<li><strong>Изменения БД.</strong> Опрос сравнивает mtime с кешем проекта; первая проверка и отсутствие БД тоже возвращают <code>true</code>. <code>src-tauri/src/lib.rs:3286 (bd_check_changed) @ 6dc690f</code>.</li>
+<li><strong>Файловые события.</strong> Наблюдатель объединяет события, для Dolt работает рекурсивно. Фронтенд принимает <code>beads-changed</code>. <code>src-tauri/src/lib.rs:5455 (start_watching) @ 6dc690f</code>; <code>app/composables/useChangeDetection.ts:135 (start) @ 6dc690f</code>.</li>
+</ul>
+<h2>2. Загрузка задач и полей</h2>
+<ul>
+<li>
+<p><strong>Вход:</strong> <code>fetchIssues</code> запрашивает все задачи через <code>bdList({ includeAll: true })</code>. Tauri передаёт запрос Rust-команде <code>bd_list</code>.
+<code>app/composables/useIssues.ts:200 (fetchIssues) @ 6dc690f</code>
+<code>app/utils/bd-api.ts:425 (bdList) @ 6dc690f</code></p>
+</li>
+<li>
+<p><strong>Ключевой факт:</strong> для <code>bd ≥ 1.0</code> и <code>br</code> предусмотрен <code>export</code> ради полноты полей, фильтрация локальная. При <code>include_all</code> без поддержки <code>--all</code> возвращается результат двух <code>list</code>, без <code>export</code>.
+<code>src-tauri/src/lib.rs:1315 (should_use_export) @ 6dc690f</code>
+<code>src-tauri/src/lib.rs:3342 (bd_list) @ 6dc690f</code></p>
+</li>
+<li>
+<p><strong>Разбор:</strong> <code>list</code>/<code>ready</code> возвращают JSON-массив, <code>export</code> — JSONL. Повреждённые записи пропускаются; невалидный JSON-массив вызывает ошибку.
+<code>src-tauri/src/lib.rs:879 (parse_issues_tolerant) @ 6dc690f</code>
+<code>src-tauri/src/lib.rs:939 (parse_issues_jsonl_tolerant) @ 6dc690f</code></p>
+</li>
+<li>
+<p><strong>Поля:</strong> <code>BdRawIssue → Issue</code>: нормализуются тип, статус, приоритет; переносятся исполнитель, метки, даты, комментарии; собираются связи и иерархия.
+<code>src-tauri/src/lib.rs:676 (transform_issue) @ 6dc690f</code></p>
+</li>
+<li>
+<p><strong>Детали:</strong> <code>show</code> принимает объект или первый элемент массива; отсутствие задачи даёт <code>null</code>. Фронтенд дополняет иерархию из загруженного списка.
+<code>src-tauri/src/lib.rs:3509 (bd_show) @ 6dc690f</code>
+<code>app/composables/useIssues.ts:534 (fetchIssue) @ 6dc690f</code></p>
+</li>
+<li>
+<p><strong>Готовность:</strong> отдельный запрос запускает <code>ready</code>. Пакетное обновление вычисляет готовность локально из <code>list --all</code>, иначе вызывает <code>ready</code> отдельно.
+<code>src-tauri/src/lib.rs:3477 (bd_ready) @ 6dc690f</code>
+<code>src-tauri/src/lib.rs:2954 (bd_poll_data) @ 6dc690f</code></p>
+</li>
+</ul>
+<h2>3. Изменение задач</h2>
+<p>В настольной версии <code>useIssues</code> вызывает адаптер <code>bd-api</code>, который через Tauri <code>invoke</code> передаёт данные и каталог проекта Rust-командам, запускающим CLI.</p>
+<ul>
+<li>
+<p><strong>Создание:</strong> <code>bd create</code> получает заголовок и дополнительные поля. Новая задача помечается в интерфейсе, список перезагружается.
+<code>app/utils/bd-api.ts:496 (bdCreate) @ 6dc690f</code>
+<code>src-tauri/src/lib.rs:3555 (bd_create) @ 6dc690f</code>
+<code>app/composables/useIssues.ts:594 (createIssue) @ 6dc690f</code></p>
+</li>
+<li>
+<p><strong>Редактирование:</strong> <code>bd update</code> передаёт указанные поля, включая статус. При пустом ответе выполняется <code>bd show</code>. Список и выбранная задача обновляются локально.
+<code>src-tauri/src/lib.rs:3623 (bd_update) @ 6dc690f</code>
+<code>app/composables/useIssues.ts:613 (updateIssue) @ 6dc690f</code></p>
+</li>
+<li>
+<p><strong>Закрытие:</strong> после <code>close</code> перезагружается список, повторно запрашиваются зависимые задачи и очищаются закрытые блокировщики.
+<code>src-tauri/src/lib.rs:3749 (bd_close) @ 6dc690f</code>
+<code>app/composables/useIssues.ts:643 (closeIssue) @ 6dc690f</code></p>
+</li>
+<li>
+<p><strong>Комментарии:</strong> <code>comments add</code> получает ID и текст; выбранная задача перечитывается.
+<code>src-tauri/src/lib.rs:3853 (bd_comments_add) @ 6dc690f</code>
+<code>app/composables/useIssues.ts:733 (addComment) @ 6dc690f</code></p>
+</li>
+</ul>
+<p><strong>Исполнитель:</strong> назначение исполнителя реализовано полем <code>assignee</code> через <code>--assignee</code> при создании и редактировании. Отдельный <code>--claim</code> в проверенном пути настольного приложения не найден; тест описывает внешнюю команду.</p>
+<p><code>app/components/details/IssueForm.vue:173 (handleSubmit) @ 6dc690f</code>
+<code>src-tauri/src/lib.rs:3571 (bd_create) @ 6dc690f</code>
+<code>src-tauri/src/lib.rs:3650 (bd_update) @ 6dc690f</code>
+<code>tests/composables/useChangeDetection.test.ts:211 (watcher) @ 6dc690f</code></p>
+<h2>4. Статусы, фильтры, счётчики</h2>
+<ul>
+<li>
+<p><strong>Классификация.</strong> Восемь типов: <code>bug</code>, <code>task</code>, <code>feature</code>, <code>epic</code>, <code>chore</code>, <code>spike</code>, <code>story</code>, <code>milestone</code>. Приоритеты P0–P4. Rust заменяет неизвестный тип на <code>task</code>, некорректный приоритет на <code>p3</code>, пустой статус на <code>open</code>. Произвольные непустые статусы сохраняются.
+<code>app/types/issue.ts:1 (IssueType) @ 6dc690f</code>
+<code>src-tauri/src/lib.rs:639 (priority_to_string) @ 6dc690f</code></p>
+</li>
+<li>
+<p><strong>Статусы.</strong> Tauri вызывает <code>bd statuses</code>. Интерфейс объединяет встроенные и пользовательские статусы, кеширует по пути проекта; при ошибке использует семь встроенных. Workflow объединяет категории <code>active</code>, <code>wip</code>, <code>frozen</code>.
+<code>src-tauri/src/lib.rs:3500 (bd_statuses) @ 6dc690f</code>
+<code>app/composables/useStatuses.ts:55 (loadForPath) @ 6dc690f</code>
+<code>app/utils/workflow-statuses.ts:15 (computeWorkflowStatuses) @ 6dc690f</code></p>
+</li>
+<li>
+<p><strong>Фильтры.</strong> По умолчанию показывается Workflow. Последовательно применяются статус, тип, приоритет, исполнитель, метки и исключения. Для меток достаточно одного совпадения. Глобальный поиск обходит все фильтры и исключения.
+<code>app/utils/issue-helpers.ts:394 (filterIssues) @ 6dc690f</code></p>
+</li>
+<li>
+<p><strong>Ключевой факт — два механизма подсчёта.</strong> Интерфейс вычисляет KPI по переданным задачам: сначала блокировка, затем ревью, затем категории статусов. Rust отдельно получает все задачи через <code>bd list</code> и считает общее количество, распределение по типам и приоритетам; неизвестные значения пропускает в группировках.
+<code>app/utils/issue-helpers.ts:612 (computeStatsFromIssues) @ 6dc690f</code>
+<code>src-tauri/src/lib.rs:3417 (bd_count) @ 6dc690f</code></p>
+</li>
+<li>
+<p><strong>Активный KPI</strong> определяется точным совпадением набора выбранных статусов с группой; пустой выбор означает Workflow.
+<code>app/utils/issue-helpers.ts:728 (resolveKpiFilter) @ 6dc690f</code></p>
+</li>
+</ul>
+<h2>5. Зависимости, иерархия и команды bd</h2>
+<ul>
+<li><strong>Ключевой факт:</strong> приложение разделяет связи на блокировки (<code>blocks</code>), иерархию (<code>parent-child</code>) и прочие <code>Relation</code>. У записи есть направление, но ключ дедупликации включает только ID и тип. <code>src-tauri/src/lib.rs:676 (transform_issue) @ 6dc690f</code>.</li>
+<li>Блокировщики собираются из <code>blocked_by</code>, <code>dependencies[].id</code> и <code>depends_on_id</code>. Фронтенд удаляет из <code>blockedBy</code>/<code>blocks</code> закрытые, пустые и содержащие <code>:</code> ID, сохраняя неизвестные корректные ID. <code>src-tauri/src/lib.rs:676 (transform_issue) @ 6dc690f</code>; <code>app/utils/issue-helpers.ts:99 (pruneClosedBlockers) @ 6dc690f</code>.</li>
+<li>Родитель определяется по <code>parent.id</code>, иначе отбрасывается последний числовой суффикс после точки. Дочерние задачи собираются локально, эпики группируются с учётом пагинации. <code>app/utils/issue-helpers.ts:178 (getParentIdFromIssue) @ 6dc690f</code>; <code>app/utils/issue-helpers.ts:48 (linkParentsAndChildren) @ 6dc690f</code>; <code>app/utils/issue-helpers.ts:491 (groupIssues) @ 6dc690f</code>.</li>
+<li>Управление связями доступно только через Tauri: <code>invoke</code> → Rust → <code>bd dep add/remove</code>; типизированная связь добавляется через <code>--type</code>. <code>app/utils/bd-api.ts:577 (bdAddDependency) @ 6dc690f</code>; <code>src-tauri/src/lib.rs:3862 (bd_dep_add) @ 6dc690f</code>.</li>
+<li>Для <code>br</code> доступны семь общих типов; <code>bd</code> дополнительно поддерживает <code>tracks</code>, <code>until</code>, <code>validates</code>. <code>src-tauri/src/lib.rs:3898 (bd_available_relation_types) @ 6dc690f</code>.</li>
+<li>Прочие команды: поиск с разбором JSON, добавление/снятие меток, комментарии, удаление с <code>--force</code>, опциональным <code>--hard</code>, последующей синхронизацией и очисткой вложений. <code>src-tauri/src/lib.rs:3773 (bd_search) @ 6dc690f</code>. Явная синхронизация — <code>app/utils/bd-api.ts:614 (bdSync) @ 6dc690f</code>.</li>
+</ul>
+<h2>6. Как тесты проверяют соответствие контрактам bd?</h2>
+<p><strong>Ключевой факт:</strong> тесты настольного приложения проверяют контракт на синтетических данных, моделирующих вывод CLI. Один набор задач проходит через парсеры <code>list</code> (JSON) и <code>export</code> (JSONL), затем через <code>transform_issue</code>. Проверяется сохранность статуса и нормализация <code>metadata</code>: объект, строка, отсутствующее поле и <code>null</code>.
+<code>src-tauri/src/lib.rs:6040 (issue_metadata_survives_list_and_export) @ 6dc690f</code></p>
+<ul>
+<li><strong>Версии CLI:</strong> <code>bd</code> 0.57 не использует export, версии 1 и 2 используют; неизвестный клиент отключает export.
+<code>src-tauri/src/lib.rs:6009 (tests) @ 6dc690f</code></li>
+<li><strong>Устойчивость парсинга:</strong> из смешанного JSONL извлекаются три задачи; записи <code>memory</code>, повреждённый JSON и пустые строки пропускаются.
+<code>src-tauri/src/lib.rs:6086 (test_parse_issues_jsonl_tolerant_mixed_input) @ 6dc690f</code></li>
+<li><strong>Зависимости:</strong> для форматов <code>list</code> и <code>show</code> проверяется исключение некорректных ID при сохранении валидных блокировок.
+<code>src-tauri/src/lib.rs:6318 (test_transform_issue_drops_malformed_depends_on_id_from_blocked_by) @ 6dc690f</code></li>
+<li><strong>Готовность:</strong> открытый блокировщик исключает зависимую задачу из ready.
+<code>src-tauri/src/lib.rs:6420 (test_compute_ready_with_open_blocker) @ 6dc690f</code></li>
+<li><strong>IPC:</strong> подменённый <code>bdPollData</code> позволяет проверить отбрасывание устаревшего ответа после смены проекта.
+<code>tests/composables/useIssues.test.ts:237 (fetchPollData) @ 6dc690f</code></li>
+</ul>
+<p><strong>Не найдено:</strong> <code>git grep 'Command::'</code> в модуле Rust-тестов <code>src-tauri/src/lib.rs:6001 (tests) @ 6dc690f</code> — прямой запуск реального CLI.</p>
+<h2>Пересечения</h2>
+<ul>
+<li>Чтение и запись: тип вне перечня становится <code>task</code> при чтении, форма отправляет тип при сохранении. Рабочие заметки отправляются даже пустыми. <code>src-tauri/src/lib.rs:653 (normalize_issue_type) @ 6dc690f</code>, <code>app/components/details/IssueForm.vue:167 (handleSubmit) @ 6dc690f</code>, <code>src-tauri/src/lib.rs:3623 (bd_update) @ 6dc690f</code>.</li>
+<li><code>updateIssue</code> перехватывает ошибку и возвращает <code>null</code>. <code>handleSaveIssue</code> не проверяет результат и после повторного чтения сообщает об успехе. <code>app/composables/useIssues.ts:613 (updateIssue) @ 6dc690f</code>, <code>app/pages/index.vue:776 (handleSaveIssue) @ 6dc690f</code>.</li>
+<li>Запрос карточки не включает дополнительные флаги, при отсутствии массива комментариев возвращается пустой массив. <code>src-tauri/src/lib.rs:3509 (bd_show) @ 6dc690f</code>, <code>src-tauri/src/lib.rs:676 (transform_issue) @ 6dc690f</code>.</li>
+<li>При опросе передаётся пустая карта категорий, неизвестный статус считается активным, отсутствующий в списке блокировщик — закрытым. <code>src-tauri/src/lib.rs:2871 (bd_poll_data) @ 6dc690f</code>, <code>src-tauri/src/lib.rs:2788 (resolve_status_category) @ 6dc690f</code>, <code>src-tauri/src/lib.rs:2816 (compute_ready_from) @ 6dc690f</code>.</li>
+<li>Удаление запускает фоновую очистку каталогов вложений. Для очистки используются ID из списка, который охватывает не все типы задач. Скрытые категории не запрашиваются. <code>app/composables/useIssues.ts:694 (deleteIssue) @ 6dc690f</code>, <code>src-tauri/src/lib.rs:4818 (purge_orphan_attachments) @ 6dc690f</code>.</li>
+<li>Ожидаемые поля — обязательное <code>custom_statuses</code> и необязательное <code>estimate</code>. <code>src-tauri/src/lib.rs:557 (BdStatusesResponse) @ 6dc690f</code>, <code>src-tauri/src/lib.rs:372 (BdRawIssue) @ 6dc690f</code>.</li>
+</ul>
+<h2>Предыдущие исследования</h2>
+<p>В каталоге исследований нет предыдущего отчёта по этому вопросу. ADR проекта не найдены.</p>
+</article><details open id="sources"><summary>Источники</summary><table class="sources"><tbody><tr id="src-1"><td>[1]</td><td>Maxpceo, Tracker 2.5.2</td><td><a href="https://github.com/Maxpceo/beads-task-issue-tracker/tree/6dc690fab171ec5201adb491598b4905efe50660" target="_blank" rel="noopener">https://github.com/Maxpceo/beads-task-issue-tracker/tree/6dc690fab171ec5201adb491598b4905efe50660</a></td><td>2026-12-19</td><td>2026-12-19</td></tr><tr id="src-2"><td>[2]</td><td>Gastown Hall, Beads 1.3.4</td><td><a href="https://github.com/gastownhall/beads/releases/tag/v1.3.4" target="_blank" rel="noopener">https://github.com/gastownhall/beads/releases/tag/v1.3.4</a></td><td>2026-11-04</td><td>2026-12-19</td></tr><tr id="src-3"><td>[3]</td><td>Gastown Hall, Beads 1.4.0</td><td><a href="https://github.com/gastownhall/beads/releases/tag/v1.4.0" target="_blank" rel="noopener">https://github.com/gastownhall/beads/releases/tag/v1.4.0</a></td><td>2026-12-10</td><td>2026-12-19</td></tr></tbody></table></details></html>
