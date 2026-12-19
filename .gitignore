@@ -62,7 +62,3 @@ scripts/__pycache__/
 
 # Crystal tool artifacts
 .crystl/
-
-# Local artifacts from previous agent sessions
-.pi/orchestrator/ns/
-.pi/orchestrator/results/

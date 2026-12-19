@@ -14,8 +14,6 @@
 | Запустить релиз | `./release.sh` в терминале |
 | Опубликовать draft | `./release.sh --publish` или `gh release edit v<VERSION> --draft=false --latest` |
 
-Если работаешь через Pi — фразы-триггеры для skills в [§ Skills](#skills).
-
 ---
 
 ## Сценарий 1: обычный релиз новой версии
@@ -25,27 +23,16 @@
 ### 1.1. Перед релизом
 
 - Все нужные beads — в статусе `accepted` (не `in_progress`, не `inreview`).
-- Все feature-ветки смёржены в `main` (skill **`merge-to-main`** или вручную).
+- Все feature-ветки смёржены в `main`.
 - `pnpm test && npx vue-tsc --noEmit` — зелёные.
 - `CHANGELOG.md` под `## [Unreleased]` содержит записи на **английском** под правильными подсекциями (`### Added`, `### Fixed`, `### Changed`, ...).
 
-### 1.2. Запуск skill `release`
+### 1.2. Подготовка заметок к релизу
 
-Скажи Pi: **«сделай релиз»** / **«пора релизить»** / **«prepare release»**.
-
-Skill автоматически:
-
-1. Проверит git state (ветка `main`, clean tree, `[Unreleased]` не пустой).
-2. Проранжирует записи и запишет курированный блок `### Highlights` в `CHANGELOG.md` по правилам:
-   - bd-compat / critical
-   - net-new visible UX
-   - long-standing fix
-   - first-impression change
-3. Сгенерирует **полный** preview release body (Highlights + What's New + Footer из `.github/release-footer.md`) и покажет.
-4. Sanity-check footer'а — напр. что `Requires bd <version>` соответствует реальности.
-5. Передаст тебе handoff на `./release.sh`.
-
-Skill **не** запускает `release.sh` сам — это делает пользователь, потому что скрипт интерактивный и push необратим.
+1. В `CHANGELOG.md` под `[Unreleased]` выбери для `### Highlights` 3–5 самых важных изменений: совместимость с bd, новые возможности и исправления заметных ошибок.
+2. Проверь текст командой `python3 scripts/release-notes.py Unreleased`.
+3. Отдельно проверь требования к версии bd и инструкции в `.github/release-footer.md` — этот файл добавляет CI.
+4. Закоммить изменения. Перед запуском скрипта убедись, что текущая ветка — `main`, а `git status` не показывает незакоммиченных изменений.
 
 ### 1.3. Запуск `./release.sh`
 
@@ -63,7 +50,7 @@ Skill **не** запускает `release.sh` сам — это делает п
   - Net-new фичи → minor (2.3.0 → 2.4.0)
   - Breaking changes → major (2.3.0 → 3.0.0)
 - **Шаг 5 (promote `[Unreleased]` → `[vX.Y.Z]`)**: Enter = yes.
-- **Шаг 7.5 (preview release notes)**: частичный preview — только Highlights + What's New из `scripts/release-notes.py`. Footer (Requirements / Installation / macOS workaround) в этот preview **не** попадает — он дописывается в CI. Полный preview с footer-ом — в skill `release` (Блок 3).
+- **Шаг 7.5 (preview release notes)**: показывает только Highlights и What's New. CI добавляет содержимое `.github/release-footer.md` при сборке релиза.
 - **Шаг 9 (push тэга)**: default `N`. Набирай `y` только когда уверен — push тэга запускает GitHub Actions, создающие draft релиза.
 
 ### 1.4. Сборка в GitHub Actions
@@ -196,22 +183,6 @@ gh pr create --base main --fill
 
 - `release-assets.githubusercontent.com` может быть недоступен с некоторых сетей (Azure CDN) — попробуй VPN или мобильный интернет.
 - Draft-assets требуют auth: скачивай через `gh release download` (использует твой токен), а не прямую ссылку из браузера.
-
----
-
-## Skills (шорткаты для Pi) {#skills}
-
-Все триггеры — обычные фразы на русском/английском.
-
-| Skill | Когда запускается | Что делает |
-|---|---|---|
-| **`release`** | «сделай релиз», «пора релизить», «prepare release» | Всё из §1.2 — pre-flight, курация Highlights, preview body, handoff |
-| **`merge-to-main`** | «мёржим в main», «создай PR» | feature-branch → PR → CI watch → session-scoped merge-slot (`--holder pi:SESSION_UNIQ:suffix`) → merge (no `--delete-branch`) → remote force-with-lease cleanup → slot release → primary `main` worktree pull/remove |
-| **`land`** | «я закончил», «давай заканчивать», «сохрани работу» | Закрыть beads, commit, push на feature-ветку через session-scoped merge-slot holder (never bare/Maxpceo) |
-
-Merge-slot identity is **not** git `user.name`. Canonical holder: `pi:<SESSION_UNIQ>:<beadSuffix|none>` where `SESSION_UNIQ` is the full `id:` session key body with dashes stripped (example: `id:01a0a712-68e8-7664-b26e-347042f09f14` + bead `…-ho0p` → `pi:01a0a71268e87664b26e347042f09f14:ho0p`). See `land` / `merge-to-main` / `release` skills for the copy-paste recipe.
-
-Порядок на большой фиче: `land` (внутри сессии) → `merge-to-main` (завершение ветки) → `release` (новая версия).
 
 ---
 
