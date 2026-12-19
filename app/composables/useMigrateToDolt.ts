@@ -32,15 +32,20 @@ export function useMigrateToDolt() {
         migrateError.value = null // Reset previous error when opening for a new project
         return true
       }
-    } catch {
-      // Silently fail — don't block the app
+    } catch (e) {
+      if (path !== beadsPath.value) return false
+      affectedProject.value = path
+      migrateError.value = e instanceof Error ? e.message : String(e)
+      needsMigration.value = true
+      return true
     }
     return false
   }
 
   // Perform the migration
   const migrate = async (projectPath?: string): Promise<boolean> => {
-    const path = projectPath || beadsPath.value
+    const path = projectPath || affectedProject.value
+    if (!path || path !== beadsPath.value || migrateError.value) return false
     isMigrating.value = true
     migrateError.value = null
 

@@ -74,6 +74,7 @@ const {
   isLoading,
   isUpdating,
   error: issuesError,
+  schemaWarning,
   // Pagination
   hasMore,
   loadMore,
@@ -307,6 +308,14 @@ const { start: startPolling, stop: stopPolling } = useAdaptivePolling(
   },
 )
 
+// A schema refusal must not trigger changes to attachment files.
+async function checkRefsAfterRead() {
+  const result = await checkRefsMigration()
+  if (result === 'just_migrated' || (result && await migrateRefs())) {
+    notifySuccess(t('page.notifications.attachmentsMigrated'), t('page.notifications.attachmentsMigratedDesc'))
+  }
+}
+
 onMounted(async () => {
   // [perf:app_boot] Mark the moment onMounted fires so we can attribute cold-open latency
   // between (a) mount→first-poll-trigger and (b) first-poll-trigger→first-data-ready.
@@ -349,15 +358,6 @@ onMounted(async () => {
       // Auto-register with probe if enabled (fire-and-forget, never blocks UI)
       ensureProbeRegistration(beadsPath.value)
 
-      // Check attachment refs migration (may have been auto-migrated before sync)
-      const migrationResult = await checkRefsMigration()
-      if (migrationResult === 'just_migrated') {
-        notifySuccess(t('page.notifications.attachmentsMigrated'), t('page.notifications.attachmentsMigratedDesc'))
-      } else if (migrationResult) {
-        await migrateRefs()
-        notifySuccess(t('page.notifications.attachmentsMigrated'), t('page.notifications.attachmentsMigratedDesc'))
-      }
-
       // Stale-while-revalidate: try to prefill UI from the on-disk PollData snapshot
       // before the (slow) cold bd subprocess starts. Same pattern as handlePathChange.
       // No generation guard needed here — onMounted runs once with no concurrent caller.
@@ -382,6 +382,7 @@ onMounted(async () => {
         const readyData = await fetchPollData()
         if (readyData) {
           updateFromPollData(issues.value, readyData)
+          await checkRefsAfterRead()
         } else {
           await fetchStats(issues.value)
         }
@@ -492,6 +493,7 @@ const handleMigrateToDolt = async () => {
 
     // Start change detection + polling that were deferred during migration
     if (import.meta.client) {
+      resumeScheduler()
       if (beadsPath.value) {
         await startListening(beadsPath.value)
       }
@@ -616,15 +618,6 @@ const handlePathChange = async () => {
           return
         }
 
-        // Check attachment refs migration (may have been auto-migrated before sync)
-        const migrationResult2 = await checkRefsMigration()
-        if (migrationResult2 === 'just_migrated') {
-          notifySuccess(t('page.notifications.attachmentsMigrated'), t('page.notifications.attachmentsMigratedDesc'))
-        } else if (migrationResult2) {
-          await migrateRefs()
-          notifySuccess(t('page.notifications.attachmentsMigrated'), t('page.notifications.attachmentsMigratedDesc'))
-        }
-
         // IMPORTANT: bd commands must run sequentially — concurrent Dolt embedded access
         // causes SIGSEGV crashes (nil pointer dereference in dolthub/driver).
         // Use batched fetchPollData (1 IPC: bd list + bd ready) + updateFromPollData
@@ -637,11 +630,15 @@ const handlePathChange = async () => {
         const tFetchStats = performance.now()
         if (readyData) {
           updateFromPollData(issues.value, readyData)
+          await checkRefsAfterRead()
         } else {
           // Poll failed — fall back to stats computation without ready data
           await fetchStats(issues.value)
         }
         perfFetchStats = performance.now() - tFetchStats
+      } else {
+        // Keep polling and sync stopped until conversion succeeds or the project changes.
+        return
       }
     } catch (e) {
       // Don't let pre-flight errors block the app — log and continue
@@ -1086,7 +1083,7 @@ watch(
           <div class="p-4 space-y-4 shrink-0">
             <PathSelector v-if="!showOnboarding" ref="pathSelectorRef" :is-loading="isLoading" @change="handlePathChange" @reset="handleReset" />
 
-            <div v-if="issuesError && stats?.total === 0" class="mt-6 rounded-lg border border-destructive/50 bg-destructive/10 p-3">
+            <div v-if="issuesError && !schemaWarning && stats?.total === 0" class="mt-6 rounded-lg border border-destructive/50 bg-destructive/10 p-3">
               <p class="text-xs font-medium text-destructive mb-1">{{ t('page.failedToLoad') }}</p>
               <p class="text-xs text-muted-foreground break-words">{{ issuesError }}</p>
             </div>
@@ -1150,6 +1147,7 @@ watch(
       >
         <!-- Onboarding: Prerequisites Card -->
         <PrerequisitesCard v-if="showOnboarding" @browse="openFolderPicker" />
+        <p v-else-if="schemaWarning" role="alert" class="m-4 rounded-lg border border-destructive/50 bg-destructive/10 p-4 text-sm text-foreground">{{ schemaWarning }}</p>
 
         <!-- Normal: Issues Toolbar + Table -->
         <template v-else>
@@ -1377,10 +1375,11 @@ watch(
       <div v-else-if="mobilePanel === 'issues'" class="flex-1 flex flex-col overflow-hidden">
         <!-- Onboarding: Prerequisites Card -->
         <PrerequisitesCard v-if="showOnboarding" @browse="openFolderPicker" />
+        <p v-else-if="schemaWarning" role="alert" class="m-4 rounded-lg border border-destructive/50 bg-destructive/10 p-4 text-sm text-foreground">{{ schemaWarning }}</p>
 
         <!-- Normal: Issues Toolbar and Table -->
         <IssueListPanel
-          v-if="!showOnboarding"
+          v-else
           v-model:search="searchValue"
           v-model:selected-ids="selectedIds"
           :filters="{ status: filters.status, type: filters.type, priority: filters.priority, labels: filters.labels, assignee: filters.assignee }"
@@ -1638,22 +1637,10 @@ watch(
             {{ t('page.dialogs.migration.title') }}
           </DialogTitle>
           <DialogDescription class="text-left space-y-3 pt-2">
-            <p>{{ t('page.dialogs.migration.intro') }}</p>
+            <p v-if="!migrateError">{{ t('page.dialogs.migration.intro') }}</p>
             <p v-if="migrateAffectedProject" class="text-sm bg-muted p-2 rounded font-mono break-all">
               {{ migrateAffectedProject }}
             </p>
-            <p>
-              <strong>{{ t('page.dialogs.migration.whatWillHappen') }}</strong>
-            </p>
-            <ul class="list-disc list-inside text-sm space-y-1 ml-2">
-              <i18n-t keypath="page.dialogs.migration.step1" tag="li">
-                <template #cmd><code class="text-xs">bd init</code></template>
-              </i18n-t>
-              <i18n-t keypath="page.dialogs.migration.step2" tag="li">
-                <template #cmd><code class="text-xs">bd import</code></template>
-              </i18n-t>
-              <li>{{ t('page.dialogs.migration.step3') }}</li>
-            </ul>
             <p v-if="migrateError" class="text-destructive text-sm" role="alert">
               {{ t('page.dialogs.migration.error', { message: migrateError }) }}
             </p>
@@ -1663,7 +1650,7 @@ watch(
           <Button variant="outline" :disabled="isMigrating" @click="dismissMigration">
             {{ t('common.later') }}
           </Button>
-          <Button :disabled="isMigrating" class="bg-dolt hover:bg-dolt-hover text-black" @click="handleMigrateToDolt">
+          <Button v-if="!migrateError" :disabled="isMigrating" class="bg-dolt hover:bg-dolt-hover text-black" @click="handleMigrateToDolt">
             <svg v-if="isMigrating" class="animate-spin -ml-1 mr-2 h-4 w-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" aria-hidden="true">
               <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
               <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>

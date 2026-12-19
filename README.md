@@ -92,7 +92,7 @@ The app uses a **native file watcher** on the `.beads` directory. When an AI age
 - **Status Color Overrides**: Assign a custom solid color or two-stop gradient to any status badge in Settings. Changes apply instantly across the entire app and are persisted per project. A Reset button returns any badge to its default theme color
 - **Theme System**: 4 themes — Classic Light, Classic Dark, Dark Flat, and Neon — with per-theme badge styling, glow effects, and one-click cycling via the header icon
 - **Debug Panel**: Live log viewer with auto-refresh, accessible via `Cmd/Ctrl+Shift+L`
-- **Database Repair**: Automatic detection and repair of schema migration issues
+- **Database compatibility**: Dolt schema upgrades require an owner decision and a full external backup. Tracker reports the required versions instead of treating the refusal as database damage.
 - **Keyboard Shortcuts**: `Cmd/Ctrl+K` (command palette), `Cmd/Ctrl+,` (settings), `Cmd/Ctrl+F` (search in markdown), `Cmd/Ctrl+Shift+L` (debug logs), arrow keys (gallery navigation), `Cmd/Ctrl+click` on any copy-ID button (multi-copy accumulate)
 
 ### New in v2.0.0

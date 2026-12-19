@@ -78,13 +78,10 @@
         "repairing": "Repairing..."
       },
       "migration": {
-        "title": "Database Migration Required",
-        "intro": "Your bd version (>= 0.50) can no longer read previous SQLite databases. This project needs to be migrated to the new Dolt backend. This is a one-time operation.",
-        "whatWillHappen": "What will happen:",
-        "step1": "A new Dolt database will be created ({cmd})",
-        "step2": "Your issues will be imported from the JSONL backup file ({cmd})",
-        "step3": "None of your active issues will be lost during migration",
-        "error": "Error: {message}",
+        "schemaConsent": "bd cannot open this Dolt database. Schema v{current} → v{required} is an irreversible upgrade. The owner must decide whether to upgrade and make a full external backup first. Until then, use a compatible bd version.",
+        "title": "Convert legacy storage to Dolt",
+        "intro": "Tracker will run bd migrate --to-dolt --yes to convert legacy storage. Make an external backup before continuing.",
+        "error": "Conversion stopped: {message}",
         "migrateNow": "Migrate Now",
         "migrating": "Migrating..."
       },

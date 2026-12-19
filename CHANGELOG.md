@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Dolt schema refusals now show both versions and the need for an external backup. Legacy migration no longer deletes data or retries via `init` and `import`.
 - Issues retain their original bd type instead of appearing as `task`. The editor and both filters now offer the active project’s core, system, and custom types.
 - Issue edits now send only changed fields, preserving unrelated external updates and using the correct notes clearing command for each bd version.
 - Rejected or unconfirmed issue edits now keep the draft open and show the error instead of reporting success.

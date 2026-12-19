@@ -19,7 +19,8 @@ vi.mock('~/composables/useNotification', () => ({
 }))
 
 vi.mock('vue-i18n', () => ({
-  useI18n: () => ({ t: (key: string) => key }),
+  useI18n: () => ({ t: (key: string, args?: Record<string, string>) =>
+    args?.required ? `${key} ${args.current} → ${args.required}` : key }),
 }))
 
 vi.mock('~/utils/bd-api', () => ({
@@ -291,6 +292,14 @@ describe('fetchPollData — stale-path guard', () => {
 
     expect(result).toBeNull()
     expect(error.value).toBe('bd error')
+  })
+
+  it('shows both schema versions instead of suggesting repair or storage migration', async () => {
+    vi.mocked(bdPollData).mockRejectedValueOnce('MIGRATE_CONSENT:66:74')
+    const { fetchPollData, schemaWarning, error } = useIssues()
+    expect(await fetchPollData()).toBeNull()
+    expect(schemaWarning.value).toBe('page.dialogs.migration.schemaConsent 66 → 74')
+    expect(error.value).toBe(schemaWarning.value)
   })
 
   // 8.6 — selectedIssue sanctity: stale fetch must not overwrite selectedIssue from new project

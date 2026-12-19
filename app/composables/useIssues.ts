@@ -54,6 +54,7 @@ const selectedIssue = ref<Issue | null>(null)
 const isLoading = ref(false)
 const isUpdating = ref(false)
 const error = ref<string | null>(null)
+const schemaRefusal = ref<{ path: string | null | undefined; current: string; required: string } | null>(null)
 
 // Polling state for change detection
 const lastKnownCount = ref<number>(0)
@@ -84,6 +85,7 @@ export function resetForTests() {
   isLoading.value = false
   isUpdating.value = false
   error.value = null
+  schemaRefusal.value = null
   lastKnownCount.value = 0
   lastKnownUpdated.value = null
   newlyAddedIds.value = new Set()
@@ -180,6 +182,25 @@ export function useIssues() {
   const { beadsPath } = useBeadsPath()
   const { checkError: checkRepairError } = useRepairDatabase()
   const { checkError: checkMigrateError } = useMigrateToDolt()
+
+  const schemaWarning = computed(() => {
+    const refusal = schemaRefusal.value
+    return refusal && refusal.path === beadsPath.value
+      ? t('page.dialogs.migration.schemaConsent', { current: refusal.current, required: refusal.required })
+      : null
+  })
+
+  function loadFailure(e: unknown, fallback: string) {
+    const message = e instanceof Error ? e.message : String(e)
+    const consent = /^MIGRATE_CONSENT:(\d+):(\d+)$/.exec(message)
+    if (consent) {
+      schemaRefusal.value = { path: beadsPath.value, current: consent[1]!, required: consent[2]! }
+      return schemaWarning.value
+    }
+    if (checkMigrateError(e, beadsPath.value)) return 'Database needs migration to Dolt backend.'
+    if (checkRepairError(e)) return 'Database needs repair due to a schema migration issue.'
+    return e instanceof Error ? e.message : fallback
+  }
   const { exclusions } = useExclusionFilters()
   const { pinnedIssueIds } = usePinnedIssues()
 
@@ -203,6 +224,7 @@ export function useIssues() {
         logFrontend('debug', `[fetchIssues] bail: path ${pathAtStart}→${beadsPath.value}`).catch(() => {})
         return
       }
+      schemaRefusal.value = null
 
       const newIssues = deduplicateIssues(allIssues || [])
 
@@ -263,15 +285,7 @@ export function useIssues() {
         logFrontend('warn', `[fetchIssues] suppressed stale-path error: ${msg} (was=${pathAtStart})`).catch(() => {})
         return
       }
-      // Check for Dolt migration error first (more specific)
-      if (checkMigrateError(e, beadsPath.value)) {
-        error.value = 'Database needs migration to Dolt backend.'
-      // Check if this is a schema migration error that needs repair
-      } else if (checkRepairError(e)) {
-        error.value = 'Database needs repair due to a schema migration issue.'
-      } else {
-        error.value = e instanceof Error ? e.message : 'Failed to fetch issues'
-      }
+      error.value = loadFailure(e, 'Failed to fetch issues')
     } finally {
       if (!silent && beadsPath.value === pathAtStart) {
         isLoading.value = false
@@ -301,6 +315,7 @@ export function useIssues() {
         logFrontend('debug', `[fetchPollData] bail: path ${pathAtStart}→${beadsPath.value}`).catch(() => {})
         return null
       }
+      schemaRefusal.value = null
 
       const mergedIssues = [...(data.openIssues || []), ...(data.closedIssues || [])]
       const newIssues = deduplicateIssues(mergedIssues)
@@ -394,13 +409,7 @@ export function useIssues() {
         logFrontend('warn', `[fetchPollData] suppressed stale-path error: ${msg} (was=${pathAtStart})`).catch(() => {})
         return null
       }
-      if (checkMigrateError(e, beadsPath.value)) {
-        error.value = 'Database needs migration to Dolt backend.'
-      } else if (checkRepairError(e)) {
-        error.value = 'Database needs repair due to a schema migration issue.'
-      } else {
-        error.value = e instanceof Error ? e.message : 'Failed to fetch poll data'
-      }
+      error.value = loadFailure(e, 'Failed to fetch poll data')
       return null
     }
   }
@@ -934,6 +943,7 @@ export function useIssues() {
     isLoading,
     isUpdating,
     error,
+    schemaWarning,
     // Pagination
     currentPage,
     pageSize,
