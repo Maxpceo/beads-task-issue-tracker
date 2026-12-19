@@ -2,6 +2,7 @@
 import { nextTick } from 'vue'
 import { ImageIcon } from 'lucide-vue-next'
 import { logFrontend } from '~/utils/bd-api'
+import { changedIssueFields, issueFormValues } from '~/utils/issue-form'
 import type { Issue, IssueType, IssueStatus, IssuePriority, UpdateIssuePayload } from '~/types/issue'
 import { Button } from '~/components/ui/button'
 import { Input } from '~/components/ui/input'
@@ -31,7 +32,7 @@ const props = defineProps<{
   availableEpics?: EpicOption[]
   availableLabels?: string[]
   defaultParent?: string
-  /** bd >= 0.50: parent-child is structural (dot notation), hide parent selector */
+  /** Hide structural parent selection unless editing an existing link. */
   dotNotationParent?: boolean
 }>()
 
@@ -44,52 +45,14 @@ const emit = defineEmits<{
   cancel: []
 }>()
 
-// Clean externalRef for display
-const cleanExternalRef = (ref: string | undefined): string => {
-  if (!ref) return ''
-  return ref
-}
+let original = issueFormValues(props.issue, props.defaultParent)
+const form = reactive({ ...original, labels: [...original.labels] })
 
-const form = reactive({
-  title: props.issue?.title || '',
-  description: props.issue?.description || '',
-  type: props.issue?.type || 'task',
-  status: props.issue?.status || 'open',
-  priority: props.issue?.priority || 'p3',
-  assignee: props.issue?.assignee || '',
-  labels: props.issue?.labels || [] as string[],
-  externalRef: cleanExternalRef(props.issue?.externalRef),
-  estimateMinutes: props.issue?.estimateMinutes as number | undefined,
-  designNotes: props.issue?.designNotes || '',
-  acceptanceCriteria: props.issue?.acceptanceCriteria || '',
-  workingNotes: props.issue?.workingNotes || '',
-  parent: props.issue?.parent?.id || props.defaultParent || '',
-  specId: props.issue?.specId || '',
+// Polling the same issue must not reset either the draft or its baseline.
+watch(() => props.issue?.id, () => {
+  original = issueFormValues(props.issue, props.defaultParent)
+  Object.assign(form, original, { labels: [...original.labels] })
 })
-
-watch(
-  () => props.issue,
-  (newIssue, previous) => {
-    // A background refresh must not overwrite a rejected draft.
-    if (props.saveError && newIssue?.id === previous?.id) return
-    if (newIssue) {
-      form.title = newIssue.title
-      form.description = newIssue.description || ''
-      form.type = newIssue.type
-      form.status = newIssue.status
-      form.priority = newIssue.priority
-      form.assignee = newIssue.assignee || ''
-      form.labels = newIssue.labels || []
-      form.externalRef = cleanExternalRef(newIssue.externalRef)
-      form.estimateMinutes = newIssue.estimateMinutes
-      form.designNotes = newIssue.designNotes || ''
-      form.acceptanceCriteria = newIssue.acceptanceCriteria || ''
-      form.workingNotes = newIssue.workingNotes || ''
-      form.parent = newIssue.parent?.id || ''
-      form.specId = newIssue.specId || ''
-    }
-  }
-)
 
 // When defaultParent changes (e.g., when creating child from epic), update form
 watch(
@@ -162,28 +125,13 @@ const parentSelectValue = computed({
 })
 
 const handleSubmit = () => {
-  // Determine parent value:
-  // - Empty string "" means detach (pass empty to bd CLI)
-  // - Non-empty string means attach to that epic
-  const parentValue = form.parent.trim()
-
-  const payload: UpdateIssuePayload = {
-    title: form.title,
-    description: form.description,
-    type: form.type as IssueType,
-    status: form.status as IssueStatus,
-    priority: form.priority as IssuePriority,
-    assignee: form.assignee,
-    labels: form.labels,
-    externalRef: form.externalRef,
-    estimateMinutes: form.estimateMinutes || undefined,
-    designNotes: form.designNotes,
-    acceptanceCriteria: form.acceptanceCriteria,
-    workingNotes: form.workingNotes,
-    parent: parentValue, // Empty string to detach, epic ID to attach
-    specId: form.specId || undefined,
+  if (props.isNew) {
+    emit('save', { ...form, parent: form.parent.trim(), estimateMinutes: form.estimateMinutes || undefined })
+    return
   }
-  emit('save', payload)
+  const changes = changedIssueFields(original, form)
+  if (Object.keys(changes).length) emit('save', changes)
+  else emit('cancel')
 }
 
 const attachFile = async () => {
@@ -277,7 +225,7 @@ const attachFile = async () => {
           </Select>
         </div>
 
-        <div v-if="filteredEpics.length > 0 && form.type !== 'epic' && !dotNotationParent" class="flex items-center gap-1.5">
+        <div v-if="issue?.parent?.id || (filteredEpics.length > 0 && form.type !== 'epic' && !dotNotationParent)" class="flex items-center gap-1.5">
           <Label for="parent" class="text-[10px] uppercase tracking-wide text-sky-400 whitespace-nowrap">{{ t('details.form.parent') }}</Label>
           <Select v-model="parentSelectValue">
             <SelectTrigger class="h-7 text-xs w-40">

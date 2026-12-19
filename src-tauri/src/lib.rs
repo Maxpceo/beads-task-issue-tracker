@@ -3663,6 +3663,22 @@ fn confirm_update(
     Ok(transform_issue(raw))
 }
 
+/// bd 1.4 rejects empty --notes; never force replacement of existing notes.
+fn notes_update_args(notes: &str, client: Option<(CliClient, u32, u32, u32)>) -> Result<Vec<String>, String> {
+    if notes.is_empty() {
+        match client {
+            Some((CliClient::Bd, major, minor, _)) if (major, minor) >= (1, 4) => {
+                return Ok(vec!["--clear-notes".into()]);
+            }
+            None | Some((CliClient::Unknown, ..)) => {
+                return Err("Cannot clear notes: unknown CLI version".into());
+            }
+            _ => {}
+        }
+    }
+    Ok(vec!["--notes".into(), notes.into()])
+}
+
 #[tauri::command]
 async fn bd_update(id: String, updates: UpdatePayload) -> Result<Option<Issue>, String> {
     // Always log update calls for debugging (regardless of LOGGING_ENABLED)
@@ -3716,8 +3732,7 @@ async fn bd_update(id: String, updates: UpdatePayload) -> Result<Option<Issue>, 
         args.push(acc.clone());
     }
     if let Some(ref notes) = updates.working_notes {
-        args.push("--notes".to_string());
-        args.push(notes.clone());
+        args.extend(notes_update_args(notes, get_cli_client_info())?);
     }
     if let Some(ref metadata) = updates.metadata {
         args.push("--metadata".to_string());
@@ -5998,6 +6013,18 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notes_clear_is_versioned_and_replacement_never_forced() {
+        let old = Some((CliClient::Bd, 1, 3, 4));
+        let new = Some((CliClient::Bd, 1, 4, 0));
+        assert_eq!(notes_update_args("", old).unwrap(), ["--notes", ""]);
+        assert_eq!(notes_update_args("", new).unwrap(), ["--clear-notes"]);
+        assert!(notes_update_args("", None).is_err());
+        for client in [old, new] {
+            assert_eq!(notes_update_args("two", client).unwrap(), ["--notes", "two"]);
+        }
+    }
 
     // -------------------------------------------------------------------------
     // should_use_export (pure helper, testable without global CLI_CLIENT_INFO)

@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Issue edits now send only changed fields, preserving unrelated external updates and using the correct notes clearing command for each bd version.
 - Rejected or unconfirmed issue edits now keep the draft open and show the error instead of reporting success.
 
 ## [2.5.2] - 2026-12-19
