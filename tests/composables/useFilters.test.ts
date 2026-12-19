@@ -169,6 +169,30 @@ describe('useFilters (integration)', () => {
     expect(workflowStatuses.value).not.toContain('closed')
   })
 
+  it('Ready hides saved statuses without writing them and manual choices start from the visible selection', async () => {
+    const { useFilters } = await importFresh()
+    const showingReady = ref(false)
+    const { filters, listFilters, isOnlyActive, toggleOnlyActive, toggleStatus, setStatusFilter, wipStatuses } = useFilters(showingReady)
+    setStatusFilter(['closed'])
+    await flushPromises()
+    const saved = localStorage.getItem(filtersKey(PROJECT_A))
+    showingReady.value = true
+    await flushPromises()
+    expect(listFilters.value.status).toEqual([])
+    expect(filters.value.status).toEqual(['closed'])
+    expect(localStorage.getItem(filtersKey(PROJECT_A))).toBe(saved)
+    toggleStatus('open')
+    expect(filters.value.status).toEqual(['open'])
+
+    showingReady.value = false
+    toggleOnlyActive()
+    expect(isOnlyActive.value).toBe(true)
+    showingReady.value = true
+    expect(isOnlyActive.value).toBe(false)
+    toggleOnlyActive()
+    expect(filters.value.status).toEqual(wipStatuses.value)
+  })
+
   it('toggleOnlyActive: переключает на WIP-статусы и обратно на workflow', async () => {
     const { useFilters } = await importFresh()
     const { filters, isOnlyActive, toggleOnlyActive, wipStatuses } = useFilters()

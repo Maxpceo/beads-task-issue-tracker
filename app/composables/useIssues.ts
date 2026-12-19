@@ -51,6 +51,8 @@ export function setLocalWriteNotifier(fn: (() => void) | null) {
 
 // Shared state across all components (singleton pattern)
 const issues = ref<Issue[]>([])
+const brSearchResults = ref<Issue[] | null>(null)
+let searchRequest = 0
 const readyOnly = ref(false)
 const selectedIssue = ref<Issue | null>(null)
 let detailRequest = 0
@@ -84,6 +86,7 @@ export async function endProjectSwitch() {
  */
 export function resetForTests() {
   issues.value = []
+  brSearchResults.value = null
   readyOnly.value = false
   selectedIssue.value = null
   isLoading.value = false
@@ -242,6 +245,17 @@ export function useIssues() {
     } else if (row.updatedAt !== current.updatedAt
       || (row.commentCount != null && row.commentCount !== (current.commentCount ?? current.comments.length))) {
       void fetchIssue(row.id)
+    } else if (current.parent || current.children?.length || current.relations?.length) {
+      // Linked titles and badges can change without touching the open issue.
+      const byId = new Map(rows.map(issue => [issue.id, issue]))
+      for (const link of [current.parent, ...(current.children ?? []), ...(current.relations ?? [])]) {
+        if (!link) continue
+        const fresh = byId.get(link.id)
+        if (!fresh) continue
+        link.title = fresh.title
+        link.status = fresh.status
+        link.priority = fresh.priority
+      }
     }
   }
 
@@ -273,7 +287,7 @@ export function useIssues() {
       pruneClosedBlockers(newIssues)
 
       // A manual read can supply searchable comments missing from the same poll revision.
-      const signature = (i: Issue) => [i.id, i.updatedAt, i.comments?.length ?? 0]
+      const signature = (i: Issue) => [i.id, i.updatedAt, i.commentCount, i.comments?.length ?? 0]
       const currentSignature = JSON.stringify(issues.value.map(signature))
       const newSignature = JSON.stringify(newIssues.map(signature))
 
@@ -371,7 +385,7 @@ export function useIssues() {
 
       // Only update if data actually changed
       // Signature includes status+priority+title so probe mode (no updatedAt) still detects changes
-      const sig = (i: Issue) => `${i.id}|${i.updatedAt}|${i.status}|${i.priority}|${i.title}`
+      const sig = (i: Issue) => `${i.id}|${i.updatedAt}|${i.status}|${i.priority}|${i.commentCount}|${i.title}`
       const currentSignature = JSON.stringify(issues.value.map(sig))
       const newSignature = JSON.stringify(newIssues.map(sig))
 
@@ -483,6 +497,7 @@ export function useIssues() {
    * `fetchPollData` for symmetry.
    */
   const applyWarmUpSnapshot = (snapshot: { issues: Issue[]; readyIssues: Issue[] }) => {
+    brSearchResults.value = null
     issues.value = snapshot.issues
     lastKnownCount.value = snapshot.issues.length
     const maxUpdated = snapshot.issues.reduce(
@@ -509,9 +524,15 @@ export function useIssues() {
   }
 
   const showingReady = computed(() => readyOnly.value && !filters.value.search?.trim())
+  const listIssues = computed(() => {
+    if (!brSearchResults.value) return issues.value
+    // Keep br matches and their order, but reflect edits to rows already in the project.
+    const byId = new Map(issues.value.map(issue => [issue.id, issue]))
+    return brSearchResults.value.map(hit => byId.get(hit.id) ?? hit)
+  })
   const filteredIssues = computed(() =>
     filterIssuesPure(
-      issues.value, filters.value, exclusions.value, workflowStatuses.value,
+      listIssues.value, filters.value, exclusions.value, workflowStatuses.value,
       showingReady.value ? dashboard.readyIssues.value : undefined,
     )
   )
@@ -534,7 +555,7 @@ export function useIssues() {
   // Computed for hierarchical grouping of epics and their children
   const groupedIssues = computed((): IssueGroup[] =>
     // Do not restore an unready parent epic into the Ready result.
-    groupIssuesPure(paginatedIssues.value, issues.value, !showingReady.value)
+    groupIssuesPure(paginatedIssues.value, listIssues.value, !showingReady.value)
   )
 
   const totalPages = computed(() =>
@@ -755,6 +776,8 @@ export function useIssues() {
         lastKnownCount.value = issues.value.length
       }
 
+      if (brSearchResults.value) brSearchResults.value = brSearchResults.value.filter(hit => hit.id !== id)
+
       // Clear selection if deleted issue was selected
       if (selectedIssue.value?.id === id) {
         selectedIssue.value = null
@@ -833,9 +856,17 @@ export function useIssues() {
     error.value = null
 
     try {
-      await bdRemoveDependency(issueId, blockerId, getPath())
+      const path = getPath()
+      const result = await bdRemoveDependency(issueId, blockerId, path)
+      if (!result.success) return false
+      if (path !== getPath()) return true
       localWriteNotifier?.()
 
+      // Polls and partial detail reads reuse known links. Remove both cached directions first.
+      for (const row of [...issues.value, selectedIssue.value]) {
+        if (row?.id === issueId) row.blockedBy = row.blockedBy?.filter(id => id !== blockerId)
+        if (row?.id === blockerId) row.blocks = row.blocks?.filter(id => id !== issueId)
+      }
       const selected = selectedIssue.value?.id
       if (selected === issueId || selected === blockerId) {
         await fetchIssue(selected)
@@ -906,6 +937,8 @@ export function useIssues() {
   // Clear all issues data (used when removing last favorite)
   const clearIssues = () => {
     detailRequest++
+    searchRequest++
+    brSearchResults.value = null
     issues.value = []
     selectedIssue.value = null
     lastKnownCount.value = 0
@@ -916,20 +949,27 @@ export function useIssues() {
 
   // br-only: Full-text search via CLI (replaces client-side filtering when br is active)
   const searchIssues = async (query: string) => {
+    const request = ++searchRequest
+    if (!query) {
+      brSearchResults.value = null
+      return
+    }
     error.value = null
     const pathAtStart = beadsPath.value
     try {
       const results = await bdSearch(query, getPath())
+      if (request !== searchRequest) return
 
       if (beadsPath.value !== pathAtStart) {
         logFrontend('debug', `[searchIssues] bail: path ${pathAtStart}→${beadsPath.value}`).catch(() => {})
         return
       }
 
-      // br replaces the list without setting the local search filter.
+      // Only the table uses br search results; the dashboard still needs the full project.
       readyOnly.value = false
-      issues.value = deduplicateIssues(results || [])
+      brSearchResults.value = deduplicateIssues(results || [])
     } catch (e) {
+      if (request !== searchRequest) return
       if (beadsPath.value !== pathAtStart) {
         const msg = e instanceof Error ? e.message : String(e)
         logFrontend('warn', `[searchIssues] suppressed stale-path error: ${msg} (was=${pathAtStart})`).catch(() => {})

@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- Server-mode Dolt projects with a named database open without a local `.dolt` directory. Failed Ready queries no longer trigger repeated polls from the app’s own reads.
+- Refreshes now update comment counts and linked issue details. Removing a dependency clears it from both issues.
+- `br search` no longer changes project totals. Ready hides inactive status filters without changing saved preferences.
 - Embedded Dolt projects now pick up external changes even with a missing or stale JSONL export, including through `.beads/redirect`. Skipped syncs no longer appear successful.
 - Ready now uses the full `bd ready` result on bd 1.3.4+ for the dashboard count, sidebar and filtered table, and reports query failures instead of showing zero.
 - The editor, filters and dashboard now use the active project’s statuses, including when bd omits the custom status list. Status counts and sidebar lists respect project exclusions.

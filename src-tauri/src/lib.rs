@@ -1406,11 +1406,20 @@ fn uses_dolt_backend() -> bool {
     }
 }
 
-/// Returns true if a specific project uses the Dolt backend.
-/// Checks for the presence of `.beads/.dolt/` directory in the project.
-/// - br: NEVER (frozen on SQLite+JSONL architecture)
-/// - bd < 0.50.0: NEVER (CLI doesn't support Dolt)
-/// - bd >= 0.50.0: checks if `.dolt/` directory exists inside the beads dir
+/// A server-managed database need not have a local `.dolt` directory.
+fn has_dolt_metadata(dir: &std::path::Path) -> bool {
+    let Ok(bytes) = fs::read(dir.join("metadata.json")) else { return false };
+    let Ok(meta) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return false };
+    if meta["backend"] != "dolt" { return false; }
+    if meta["dolt_mode"] == "server" && meta["dolt_database"].as_str().is_some_and(|s| !s.trim().is_empty()) {
+        return true;
+    }
+    fs::read_dir(dir.join("dolt")).is_ok_and(|entries| {
+        entries.flatten().any(|entry| entry.path().join(".dolt").is_dir())
+    })
+}
+
+/// Check project storage separately from the CLI version and supported flags.
 fn project_uses_dolt(beads_dir: &std::path::Path) -> bool {
     match get_cli_client_info() {
         Some((CliClient::Br, _, _, _)) => false,
@@ -1424,25 +1433,7 @@ fn project_uses_dolt(beads_dir: &std::path::Path) -> bool {
             if beads_dir.join("embeddeddolt").is_dir() {
                 return true;
             }
-            // Check metadata.json for backend: "dolt"
-            let metadata_path = beads_dir.join("metadata.json");
-            if let Ok(content) = std::fs::read_to_string(&metadata_path) {
-                if content.contains("\"backend\":\"dolt\"") || content.contains("\"backend\": \"dolt\"") {
-                    // Verify dolt database actually exists
-                    let dolt_dir = beads_dir.join("dolt");
-                    if dolt_dir.is_dir() {
-                        // Check if any subdirectory has .dolt
-                        if let Ok(entries) = std::fs::read_dir(&dolt_dir) {
-                            for entry in entries.flatten() {
-                                if entry.path().join(".dolt").is_dir() {
-                                    return true;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            false
+            has_dolt_metadata(beads_dir)
         }
     }
 }
@@ -2441,6 +2432,12 @@ async fn bd_poll_data(cwd: Option<String>) -> Result<PollData, String> {
         (open, closed)
     };
 
+    // A successful list read can rewrite the embedded manifest even if Ready fails.
+    // Acknowledge only the entry revision, so our reads do not trigger a watcher loop.
+    if let Some(revision) = &revision {
+        LAST_POLL_REVISION.lock().unwrap().insert(working_dir.clone(), revision.clone());
+    }
+
     let t_ready = std::time::Instant::now();
     let raw_ready = match read_ready(cwd_ref) {
         Ok(ready) => ready,
@@ -2457,10 +2454,7 @@ async fn bd_poll_data(cwd: Option<String>) -> Result<PollData, String> {
     log_info!("[bd_poll_data] Batched poll done: {} open, {} closed, {} ready",
         raw_open.len(), raw_closed.len(), raw_ready.len());
 
-    // Record the entry revision, never an external edit made while the CLI was running.
     if let Some(revision) = revision {
-        LAST_POLL_REVISION.lock().unwrap().insert(working_dir.clone(), revision.clone());
-
         let mut memo = POLL_MEMO.lock().unwrap();
         memo.insert(working_dir.clone(), PollCacheEntry {
             revision,
@@ -5541,7 +5535,7 @@ exec "$BD_TEST_BINARY" "$@"
         let gate: serde_json::Value = serde_json::from_str(
             &bd(&["gate", "create", "--type", "human", "--blocks", &waiting, "--json"]),
         ).unwrap();
-        let check = |count, unblocked| {
+        let check = |count, unblocked, changed| {
             let json = bd(&["ready", "--limit=0", "--json"]);
             let rows: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
             let mut expected: Vec<_> = rows.iter().map(|r| r["id"].as_str().unwrap()).collect();
@@ -5551,7 +5545,8 @@ exec "$BD_TEST_BINARY" "$@"
             let cwd = Some(tmp.path().display().to_string());
             tauri::async_runtime::block_on(async {
                 let direct = bd_ready(CwdOptions { cwd: cwd.clone() }).await.unwrap();
-                assert!(bd_check_changed(cwd.clone()).await.unwrap());
+                // The retry after a refused Ready reuses the already observed list revision.
+                assert_eq!(bd_check_changed(cwd.clone()).await.unwrap(), changed);
                 let poll = bd_poll_data(cwd).await.unwrap();
                 for issues in [direct, poll.ready_issues.unwrap()] {
                     let mut ids: Vec<_> = issues.into_iter().map(|i| i.id).collect();
@@ -5566,13 +5561,13 @@ exec "$BD_TEST_BINARY" "$@"
             bd(&["create", "--file", "batch.md"]);
         };
         create(5);
-        check(5, false);
+        check(5, false, true);
         assert!(!tmp.path().join(".beads/issues.jsonl").exists());
         assert!(POLL_MEMO.lock().unwrap().contains_key(&tmp.path().display().to_string()));
         bd(&["gate", "resolve", gate["id"].as_str().unwrap()]);
-        check(6, true);
+        check(6, true, true);
         create(95);
-        check(101, true);
+        check(101, true, true);
 
         #[cfg(unix)]
         {
@@ -5590,8 +5585,9 @@ exec "$BD_TEST_BINARY" "$@"
             assert!(!poll.open_issues.is_empty());
             assert!(poll.ready_issues.is_none());
             assert!(poll.ready_error.unwrap().contains("ready refused"));
+            assert!(!tauri::async_runtime::block_on(bd_check_changed(Some(path))).unwrap());
             tauri::async_runtime::block_on(set_cli_binary_path(binary.clone())).unwrap();
-            check(102, true);
+            check(102, true, false);
         }
     }
 
@@ -5821,6 +5817,18 @@ exec "$BD_TEST_BINARY" "$@"
         for (out, err) in [(refusal, ""), ("", refusal)] {
             assert_eq!(bd_failure_reason(out, err, "1"), "MIGRATE_CONSENT:66:74");
         }
+    }
+
+    #[test]
+    fn server_dolt_metadata_needs_no_local_database() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("metadata.json");
+        fs::write(&path, r#"{"backend":"dolt","dolt_mode":"server","dolt_database":"lab"}"#).unwrap();
+        assert!(has_dolt_metadata(tmp.path()));
+        fs::write(&path, r#"{"backend":"dolt"}"#).unwrap();
+        assert!(!has_dolt_metadata(tmp.path()));
+        fs::create_dir_all(tmp.path().join("dolt/lab/.dolt")).unwrap();
+        assert!(has_dolt_metadata(tmp.path()));
     }
 
     #[test]

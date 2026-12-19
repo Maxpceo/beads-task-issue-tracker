@@ -4,7 +4,7 @@ import type { Issue } from '~/types/issue'
 import { makeDeferred } from '../helpers/deferred'
 import { useFilters } from '~/composables/useFilters'
 import { useExclusionFilters } from '~/composables/useExclusionFilters'
-import { bdAddComment, bdCheckChanged, bdCreate, bdDelete, bdPollData, bdList, bdShow, bdSearch, bdUpdate, logFrontend } from '~/utils/bd-api'
+import { bdAddComment, bdCheckChanged, bdCreate, bdDelete, bdPollData, bdList, bdRemoveDependency, bdShow, bdSearch, bdUpdate, logFrontend } from '~/utils/bd-api'
 import type { PollData } from '~/utils/bd-api'
 
 // Мокируем все composable-зависимости useIssues до импорта
@@ -35,7 +35,7 @@ vi.mock('~/utils/bd-api', () => ({
   bdDelete: vi.fn().mockResolvedValue(undefined),
   bdAddComment: vi.fn().mockResolvedValue({ success: true }),
   bdAddDependency: vi.fn().mockResolvedValue(undefined),
-  bdRemoveDependency: vi.fn().mockResolvedValue(undefined),
+  bdRemoveDependency: vi.fn().mockResolvedValue({ success: true }),
   bdAddRelation: vi.fn().mockResolvedValue(undefined),
   bdRemoveRelation: vi.fn().mockResolvedValue(undefined),
   bdCheckChanged: vi.fn(),
@@ -92,6 +92,7 @@ vi.mock('~/composables/useMigrateToDolt', () => ({
 vi.mock('~/composables/useStatuses', () => ({
   useStatuses: () => ({
     getMeta: vi.fn().mockReturnValue(null),
+    statuses: ref([{ name: 'open', category: 'active' }, { name: 'closed', category: 'done' }]),
     workflowStatuses: { value: [] },
     allStatuses: { value: [] },
   }),
@@ -545,6 +546,41 @@ describe('fetchIssue — comments and reverse links', () => {
     check()
   })
 
+  it('updates the displayed links without replacing the open card when only related rows change', async () => {
+    const { issues, fetchIssue, selectedIssue, fetchPollData } = useIssues()
+    const parent = makeIssue('parent')
+    const row = makeIssue('middle')
+    const child = makeIssue('child')
+    const comments = [{ id: 'c', author: 'Lab', content: 'Keep', createdAt: row.createdAt }]
+    issues.value = [parent, row, child]
+    vi.mocked(bdShow).mockResolvedValueOnce({ ...row, comments, parent, children: [child] })
+    await fetchIssue(row.id)
+    vi.mocked(bdPollData).mockResolvedValueOnce({
+      openIssues: [{ ...parent, title: 'Renamed' }, row],
+      closedIssues: [{ ...child, status: 'closed', priority: 'p1', title: 'Done' }], readyIssues: [],
+    })
+    await fetchPollData()
+    expect(selectedIssue.value).toMatchObject({
+      comments, parent: { title: 'Renamed' }, children: [{ id: child.id, title: 'Done', status: 'closed', priority: 'p1' }],
+    })
+    expect(bdShow).toHaveBeenCalledTimes(1)
+  })
+
+  it('updates unselected comment counts on poll and list reads without updated_at changes', async () => {
+    const { issues, fetchPollData, fetchIssues } = useIssues()
+    const row = makeIssue('a-1')
+    issues.value = [{ ...row, commentCount: 0 }]
+    vi.mocked(bdPollData).mockResolvedValueOnce({
+      openIssues: [{ ...row, commentCount: 1 }], closedIssues: [], readyIssues: [],
+    })
+    await fetchPollData()
+    expect(issues.value[0]?.commentCount).toBe(1)
+    vi.mocked(bdList).mockResolvedValueOnce([{ ...row, commentCount: 2 }])
+    await fetchIssues()
+    expect(issues.value[0]?.commentCount).toBe(2)
+    expect(bdShow).not.toHaveBeenCalled()
+  })
+
   it('reloads only the open issue when comment_count changes without updated_at', async () => {
     const { selectIssue, selectedIssue, fetchPollData } = useIssues()
     const row = makeIssue('a-1')
@@ -597,14 +633,30 @@ describe('fetchIssue — comments and reverse links', () => {
     })
   })
 
-  it('refreshes the selected blocker after removing a reverse dependency', async () => {
-    const { selectIssue, selectedIssue, removeDependency } = useIssues()
+  it('removes a confirmed reverse dependency from both sides, including after the next poll', async () => {
+    const { issues, fetchIssue, selectedIssue, removeDependency, fetchPollData, dashboard } = useIssues()
     const blocker = makeIssue('a-1')
-    selectIssue({ ...blocker, blocks: ['a-2'] })
-    vi.mocked(bdShow).mockResolvedValueOnce(blocker)
-    expect(await removeDependency('a-2', blocker.id)).toBe(true)
-    expect(bdShow).toHaveBeenCalledWith(blocker.id, '/proj/A')
+    const blocked = makeIssue('a-2')
+    issues.value = [blocker, blocked]
+    vi.mocked(bdShow).mockResolvedValueOnce({ ...blocked, blockedBy: [blocker.id] })
+      .mockResolvedValueOnce({ ...blocker, blocks: [blocked.id] })
+      .mockResolvedValueOnce(blocker)
+    await fetchIssue(blocked.id)
+    await fetchIssue(blocker.id)
+    vi.mocked(bdRemoveDependency).mockRejectedValueOnce(new Error('refused'))
+    expect(await removeDependency(blocked.id, blocker.id)).toBe(false)
+    expect(issues.value[1]?.blockedBy).toEqual([blocker.id])
+    expect(await removeDependency(blocked.id, blocker.id)).toBe(true)
+    expect(bdShow).toHaveBeenLastCalledWith(blocker.id, '/proj/A')
     expect(selectedIssue.value?.blocks).toBeUndefined()
+    dashboard.updateFromPollData({ readyIssues: [blocked] })
+    expect(dashboard.blockedIssues.value).toEqual([])
+    vi.mocked(bdPollData).mockResolvedValueOnce({
+      openIssues: [blocker, { ...blocked, updatedAt: '2025-01-02' }], closedIssues: [], readyIssues: [blocked],
+    })
+    await fetchPollData()
+    expect(dashboard.stats.value).toMatchObject({ blocked: 0, ready: 1 })
+    dashboard.clearStats()
   })
 
   it('ignores a late response from the previously selected issue', async () => {
@@ -660,11 +712,43 @@ describe('searchIssues — stale-path guard', () => {
     dashboard.clearStats()
   })
 
+  it('keeps project counts and rows intact through br searches, including no matches and clearing', async () => {
+    const { issues, searchIssues, dashboard, filteredIssues, updateIssue } = useIssues()
+    const hit = makeIssue('match')
+    issues.value = [hit, makeIssue('other')]
+    dashboard.updateFromPollData({ readyIssues: [hit] })
+    vi.mocked(bdSearch).mockResolvedValueOnce([hit]).mockResolvedValueOnce([])
+    await searchIssues('match')
+    expect(filteredIssues.value).toEqual([hit])
+    expect(dashboard.stats.value).toMatchObject({ total: 2, workflow: 2, ready: 1 })
+    vi.mocked(bdUpdate).mockResolvedValueOnce({ ...hit, title: 'Edited match' })
+    await updateIssue(hit.id, { title: 'Edited match' })
+    expect(filteredIssues.value[0]?.title).toBe('Edited match')
+    await searchIssues('missing')
+    expect(filteredIssues.value).toEqual([])
+    expect(dashboard.stats.value).toMatchObject({ total: 2, workflow: 2, ready: 1 })
+    await searchIssues('')
+    expect(filteredIssues.value.map(i => i.id)).toEqual(['match', 'other'])
+    dashboard.clearStats()
+  })
+
+  it('does not reapply br results after the search is cleared', async () => {
+    const { issues, searchIssues, filteredIssues } = useIssues()
+    issues.value = [makeIssue('project')]
+    const pending = makeDeferred<Issue[]>()
+    vi.mocked(bdSearch).mockReturnValueOnce(pending.promise)
+    const search = searchIssues('previous')
+    await searchIssues('')
+    pending.resolve([])
+    await search
+    expect(filteredIssues.value).toEqual(issues.value)
+  })
+
   it('does not write issues when path changes during search', async () => {
     const { promise: ipcPromise, resolve: resolveSearch } = makeDeferred<Issue[]>()
     vi.mocked(bdSearch).mockReturnValue(ipcPromise)
 
-    const { searchIssues, issues } = useIssues()
+    const { searchIssues, issues, filteredIssues } = useIssues()
     const promise = searchIssues('test query')
     beadsPathRef.value = '/proj/B'
 
@@ -672,5 +756,6 @@ describe('searchIssues — stale-path guard', () => {
     await promise
 
     expect(issues.value).toEqual([])
+    expect(filteredIssues.value).toEqual([])
   })
 })

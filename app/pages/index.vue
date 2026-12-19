@@ -55,7 +55,6 @@ const { t } = useI18n()
 
 // Composables
 const { closePalette } = useCommandPalette()
-const { filters, workflowStatuses, allStatuses, isOnlyActive, toggleOnlyActive, toggleStatus, toggleType, togglePriority, toggleAssignee, clearFilters, setStatusFilter, setAllFilters, setSearch, toggleLabelFilter } = useFilters()
 const { statuses } = useStatuses()
 const { columns, toggleColumn, setColumns, resetColumns } = useColumnConfig()
 const { beadsPath, hasStoredPath } = useBeadsPath()
@@ -90,6 +89,7 @@ const {
   expandEpic,
   // Actions
   fetchIssues,
+  searchIssues,
   fetchPollData,
   warmUpFromCache,
   applyWarmUpSnapshot,
@@ -101,6 +101,7 @@ const {
   clearIssues,
   newlyAddedIds,
 } = useIssues()
+const { filters, listFilters, workflowStatuses, allStatuses, isOnlyActive, toggleOnlyActive, toggleStatus, toggleType, togglePriority, toggleAssignee, clearFilters, setStatusFilter, setAllFilters, setSearch, toggleLabelFilter } = useFilters(showingReady)
 const { stats, readyIssues, error: readyError, inProgressIssues, blockedIssues, fetchStats, updateFromPollData, clearStats } = dashboard
 const { check: checkForUpdates, startPeriodicCheck, stopPeriodicCheck } = useUpdateChecker()
 const { showDebugPanel, showSettingsDialog } = useAppMenu()
@@ -238,7 +239,8 @@ const pollForChanges = async () => {
     const path = beadsPath.value && beadsPath.value !== '.' ? beadsPath.value : undefined
 
     // Layer 4: Check filesystem mtime first — skip if fast check already detected change
-    if (!skipMtimeCheck) {
+    // Retry a failed Ready query on the scheduled poll, not on every filesystem check.
+    if (!skipMtimeCheck && !readyError.value) {
       const changed = await checkPollChanged(path)
       recordMtimeCheck(changed)
       logFrontend('debug', `[poll] mtime changed=${changed}`).catch(() => {})
@@ -878,10 +880,10 @@ watchDebounced(searchValue, async (value) => {
   if (isBr.value && term) {
     // br: delegate to full-text search via Tauri — skip client-side setSearch
     // to avoid flickering (client-side filter would render first, then br results replace)
-    const { searchIssues } = useIssues()
     await searchIssues(term)
   } else if (isBr.value && !term) {
     // br: search cleared — restore the full list
+    await searchIssues('')
     setSearch('')
     await fetchIssues()
   } else {
@@ -1140,7 +1142,7 @@ watch(
           <IssueListPanel
             v-model:search="searchValue"
             v-model:selected-ids="selectedIds"
-            :filters="{ status: filters.status, type: filters.type, priority: filters.priority, labels: filters.labels, assignee: filters.assignee }"
+            :filters="listFilters"
             :available-labels="availableLabels"
             :available-assignees="availableAssignees"
             :has-selection="multiSelectMode ? selectedIds.length > 0 : !!selectedIssue"
@@ -1370,7 +1372,7 @@ watch(
           v-else
           v-model:search="searchValue"
           v-model:selected-ids="selectedIds"
-          :filters="{ status: filters.status, type: filters.type, priority: filters.priority, labels: filters.labels, assignee: filters.assignee }"
+          :filters="listFilters"
           :available-labels="availableLabels"
           :available-assignees="availableAssignees"
           :has-selection="multiSelectMode ? selectedIds.length > 0 : !!selectedIssue"

@@ -1,4 +1,4 @@
-import { computed, watch } from 'vue'
+import { computed, watch, type Ref } from 'vue'
 import type { FilterState, IssueStatus, IssueType, IssuePriority } from '~/types/issue'
 import { useProjectStorage } from '~/composables/useProjectStorage'
 import { useIssueTypes } from '~/composables/useIssueTypes'
@@ -6,7 +6,7 @@ import { useStatuses } from '~/composables/useStatuses'
 import { computeInProgressKpiStatuses, computeWorkflowStatuses, computeWipStatuses } from '~/utils/workflow-statuses'
 import { isStatusSetEqual } from '~/utils/issue-helpers'
 
-export function useFilters() {
+export function useFilters(showingReady?: Ref<boolean>) {
   const { statuses } = useStatuses()
 
   // Derived computed — workflow = active+wip+frozen (всё кроме done)
@@ -26,6 +26,8 @@ export function useFilters() {
     labels: [],
   }
   const filters = useProjectStorage<FilterState>('filters', defaults)
+  // Ready overrides only the visible status selection, not the project's saved filters.
+  const listFilters = computed(() => showingReady?.value ? { ...filters.value, status: [] } : filters.value)
 
   // A group selected before bd statuses resolves should follow the catalog, unlike a manual subset.
   for (const group of [workflowStatuses, allStatuses, wipStatuses, inProgressStatuses]) {
@@ -37,12 +39,10 @@ export function useFilters() {
   }
 
   const toggleStatus = (status: IssueStatus) => {
-    const index = filters.value.status.indexOf(status)
-    if (index === -1) {
-      filters.value.status.push(status)
-    } else {
-      filters.value.status.splice(index, 1)
-    }
+    const selected = listFilters.value.status
+    filters.value.status = selected.includes(status)
+      ? selected.filter(value => value !== status)
+      : [...selected, status]
   }
 
   const toggleType = (type: IssueType) => {
@@ -110,7 +110,7 @@ export function useFilters() {
     filters.value.labels = []
   }
 
-  const isOnlyActive = computed(() => isStatusSetEqual(filters.value.status, wipStatuses.value))
+  const isOnlyActive = computed(() => !showingReady?.value && isStatusSetEqual(filters.value.status, wipStatuses.value))
 
   const toggleOnlyActive = () => {
     filters.value.status = isOnlyActive.value
@@ -131,6 +131,7 @@ export function useFilters() {
 
   return {
     filters,
+    listFilters,
     workflowStatuses,
     wipStatuses,
     allStatuses,
