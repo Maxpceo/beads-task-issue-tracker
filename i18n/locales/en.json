@@ -31,6 +31,7 @@
     "closeDetails": "Close details",
     "openDetails": "Open details",
     "failedToLoad": "Failed to load issues",
+    "pollPathUnavailable": "Cannot access the project database. Check the path and .beads/redirect. The issue list may be out of date.",
     "selectIssue": "Select an issue to view details",
     "editContext": {
       "new": "New issue",
@@ -245,6 +246,10 @@
       "noLogs": "No logs yet...",
       "forceSync": "Force Sync",
       "syncing": "Syncing...",
+      "synced": "Sync complete",
+      "syncSkipped": "Sync skipped",
+      "syncUnknown": "The sync result could not be confirmed.",
+      "syncCliUnknown": "Cannot determine the CLI version. Check the executable path and try again.",
       "reset": "Reset",
       "uptime": "Uptime {seconds}s · Auto-refresh 2s",
       "tabs": {

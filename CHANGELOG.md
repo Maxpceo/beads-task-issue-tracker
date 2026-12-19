@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Embedded Dolt projects now pick up external changes even with a missing or stale JSONL export, including through `.beads/redirect`. Skipped syncs no longer appear successful.
 - Ready now uses the full `bd ready` result on bd 1.3.4+ for the dashboard count, sidebar and filtered table, and reports query failures instead of showing zero.
 - The editor, filters and dashboard now use the active project’s statuses, including when bd omits the custom status list. Status counts and sidebar lists respect project exclusions.
 - Issue details now show time estimates from bd, and new issues retain the specification ID entered in the form.

@@ -7,11 +7,10 @@ const isSyncing = ref(false)
 const syncMessage = ref<string | null>(null)
 const showErrorDialog = ref(false)
 
-// Auto-clear success message after delay
 let messageTimeout: ReturnType<typeof setTimeout> | null = null
 
-function showSuccessMessage() {
-  syncMessage.value = 'Sync OK'
+function showSyncMessage(message: string) {
+  syncMessage.value = message
   if (messageTimeout) clearTimeout(messageTimeout)
   messageTimeout = setTimeout(() => {
     syncMessage.value = null
@@ -20,6 +19,7 @@ function showSuccessMessage() {
 
 export function useSyncStatus() {
   const { beadsPath } = useBeadsPath()
+  const { t } = useI18n()
 
   const forceSync = async () => {
     if (isSyncing.value) return
@@ -30,12 +30,13 @@ export function useSyncStatus() {
     syncMessage.value = null
 
     try {
-      await bdSync(beadsPath.value || undefined)
-      lastSyncSuccess.value = true
-      showSuccessMessage()
+      const outcome = await bdSync(beadsPath.value || undefined)
+      if (outcome !== 'skipped' && outcome !== 'synced') throw new Error(t('layout.debug.syncUnknown'))
+      lastSyncSuccess.value = outcome === 'synced'
+      showSyncMessage(outcome === 'synced' ? t('layout.debug.synced') : t('layout.debug.syncSkipped'))
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
-      lastSyncError.value = message
+      lastSyncError.value = message === 'SYNC_CLI_UNKNOWN' ? t('layout.debug.syncCliUnknown') : message
       showErrorDialog.value = true
     } finally {
       isSyncing.value = false

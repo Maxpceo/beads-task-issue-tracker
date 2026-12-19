@@ -30,9 +30,9 @@ This project is a reimplementation of the Beads UI as a native desktop app using
 
 ## Features
 
-### Live Updates — No Polling
+### Live Updates
 
-The app uses a **native file watcher** on the `.beads` directory. When an AI agent (or anyone) creates, updates, or closes an issue via `br` or `bd`, the change appears in real time — no refresh button, no polling interval. This is critical when monitoring AI-driven workflows where issues change rapidly.
+The app watches the project's `.beads` directory for changes made by AI agents or other users. A background check catches missed events. For Embedded Dolt, both checks use the database manifest, even when `issues.jsonl` is missing or out of date. Reading a project does not run remote `bd sync`.
 
 ### Dependencies & Relations
 

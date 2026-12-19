@@ -77,6 +77,8 @@ const {
   isLoading,
   isUpdating,
   error: issuesError,
+  checkPollChanged,
+  pollPathWarning,
   schemaWarning,
   // Pagination
   hasMore,
@@ -237,7 +239,7 @@ const pollForChanges = async () => {
 
     // Layer 4: Check filesystem mtime first — skip if fast check already detected change
     if (!skipMtimeCheck) {
-      const changed = await bdCheckChanged(path)
+      const changed = await checkPollChanged(path)
       recordMtimeCheck(changed)
       logFrontend('debug', `[poll] mtime changed=${changed}`).catch(() => {})
       if (!changed) {
@@ -256,9 +258,8 @@ const pollForChanges = async () => {
       logFrontend('debug', `[poll] applied, issuesCount=${issues.value.length}`).catch(() => {})
     }
 
-    // Snapshot mtime AFTER all operations (including epic bd_show calls in fetchPollData)
-    // so the next check ignores changes caused by our own poll cycle
-    await bdCheckChanged(path)
+    // Acknowledge legacy timestamp changes caused by this poll.
+    await checkPollChanged(path)
   } catch {
     hadError = true
   } finally {
@@ -272,11 +273,7 @@ const { requestPoll, requestImmediatePoll, cancel: cancelScheduledPoll, stop: st
 
 const { active: changeDetectionActive, startListening, stopListening, notifySelfWrite } = useChangeDetection({
   onChanged: async () => {
-    // Watcher fires on `.dolt/*` writes that precede the 5s auto-flush of
-    // `issues.jsonl`. `bd_check_changed` reads only jsonl mtime and would
-    // return false at this moment, causing pollForChanges to abort. Skip
-    // the redundant gate — the watcher event itself authoritatively says
-    // "data changed". sh7 cooldown still gates this callback first.
+    // A coalesced watcher event already invalidated the memo, even if a legacy export lags.
     skipMtimeCheck = true
     requestImmediatePoll()
   },
@@ -290,8 +287,7 @@ const checkMtimeChanged = async (): Promise<boolean> => {
   if (isLoading.value || isUpdating.value || showOnboarding.value || !beadsPath.value || projects.value.length === 0) {
     return false
   }
-  const path = beadsPath.value && beadsPath.value !== '.' ? beadsPath.value : undefined
-  const changed = await bdCheckChanged(path)
+  const changed = await checkPollChanged()
   recordMtimeCheck(changed)
   if (changed) skipMtimeCheck = true // pollFn can skip the mtime check — we already consumed it
   return changed
@@ -1010,7 +1006,7 @@ watch(
 <template>
   <div class="fixed inset-0 grid grid-rows-[1fr_auto] bg-background">
     <!-- Zoomable content (header + panels) -->
-    <div id="zoomable-content" class="grid grid-rows-[auto_1fr] overflow-hidden">
+    <div id="zoomable-content" class="grid overflow-hidden" :class="pollPathWarning ? 'grid-rows-[auto_auto_1fr]' : 'grid-rows-[auto_1fr]'">
       <!-- Header -->
       <AppHeader
         :project-name="currentProjectName"
@@ -1020,6 +1016,9 @@ watch(
         :is-exposed="isCurrentProjectExposed"
         @refresh="handleRefresh"
       />
+      <p v-if="pollPathWarning" role="alert" class="border-b border-destructive/50 bg-destructive/10 px-4 py-2 text-sm text-foreground">
+        {{ pollPathWarning }}
+      </p>
 
     <!-- Desktop Layout (3 columns) -->
     <div v-if="!isMobileView" class="flex overflow-hidden">

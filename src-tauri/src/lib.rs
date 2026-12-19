@@ -18,17 +18,20 @@ static VERBOSE_LOGGING: AtomicBool = AtomicBool::new(false);
 static LAST_SYNC_TIME: Mutex<Option<Instant>> = Mutex::new(None);
 const SYNC_COOLDOWN_SECS: u64 = 10;
 
-// Filesystem mtime tracking for change detection (per-project)
-static LAST_KNOWN_MTIME: LazyLock<Mutex<HashMap<String, std::time::SystemTime>>> =
+/// Embedded bd rewrites the manifest even during reads. Its bytes, not its mtime,
+/// identify a change. Include the path so redirects cannot reuse another database's revision.
+#[derive(Clone, PartialEq)]
+enum PollRevision {
+    Embedded(PathBuf, Vec<u8>),
+    Mtime(std::time::SystemTime),
+}
+
+static LAST_POLL_REVISION: LazyLock<Mutex<HashMap<String, PollRevision>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-// ---------------------------------------------------------------------------
-// In-process poll memo — skip bd spawn when mtime hasn't changed
-// ---------------------------------------------------------------------------
-
-/// Cached poll result; valid until mtime changes or TTL expires.
+/// Cached poll result; valid until the database changes or TTL expires.
 struct PollCacheEntry {
-    mtime: std::time::SystemTime,
+    revision: PollRevision,
     raw_open: Vec<BdRawIssue>,
     raw_closed: Vec<BdRawIssue>,
     raw_ready: Vec<BdRawIssue>,
@@ -36,7 +39,6 @@ struct PollCacheEntry {
 }
 
 /// Per-project in-process memo: cwd → PollCacheEntry.
-/// Avoids bd spawn when filesystem mtime hasn't changed since last poll.
 static POLL_MEMO: LazyLock<Mutex<HashMap<String, PollCacheEntry>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -241,10 +243,7 @@ fn should_process_watcher_event(event: &notify_debouncer_mini::DebouncedEvent) -
 }
 
 fn emit_beads_changed(app_handle: &tauri::AppHandle, project_path: &str) {
-    // Invalidate POLL_MEMO before emitting so the frontend's follow-up poll
-    // bypasses the memo cache. Watcher fires on `.dolt/*` writes that precede
-    // the 5s auto-flush of `issues.jsonl`; without invalidation, the memo
-    // (keyed by jsonl mtime) returns stale data because mtime hasn't moved yet.
+    // Invalidate before notifying: legacy exports can lag behind watcher events.
     if let Ok(mut memo) = POLL_MEMO.lock() {
         memo.remove(project_path);
     }
@@ -1794,9 +1793,16 @@ fn has_redirect(dir: &std::path::Path) -> bool {
     dir.join("redirect").is_file()
 }
 
-/// Sync the beads database before read operations to ensure data is up-to-date
-/// Uses bidirectional sync to preserve local changes while getting remote updates
-/// Has a cooldown to avoid redundant syncs within the same poll cycle
+/// bd removed JSONL sync in 0.56; the current `sync` command replicates with a remote.
+fn supports_legacy_sync(info: Option<(CliClient, u32, u32, u32)>) -> Result<bool, &'static str> {
+    match info {
+        Some((CliClient::Br, ..) | (CliClient::Bd, 0, 0..=55, _)) => Ok(true),
+        Some((CliClient::Bd, ..)) => Ok(false),
+        _ => Err("SYNC_CLI_UNKNOWN"),
+    }
+}
+
+/// Only run legacy JSONL sync before reads, with a cooldown per poll cycle.
 fn sync_bd_database(cwd: Option<&str>) {
     let working_dir = cwd
         .map(String::from)
@@ -1808,8 +1814,8 @@ fn sync_bd_database(cwd: Option<&str>) {
         });
 
     let beads_dir = std::path::Path::new(&working_dir).join(".beads");
-    if has_redirect(&beads_dir) || project_uses_dolt(&beads_dir) {
-        log_info!("[sync] Skipping Dolt or redirected project");
+    if has_redirect(&beads_dir) || project_uses_dolt(&beads_dir) || supports_legacy_sync(get_cli_client_info()) != Ok(true) {
+        log_debug!("[sync] Skipping legacy sync for {}", working_dir);
         return;
     }
 
@@ -1865,23 +1871,27 @@ fn sync_bd_database(cwd: Option<&str>) {
 // Tauri Commands
 // ============================================================================
 
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum SyncOutcome {
+    Synced,
+    Skipped,
+}
+
 #[tauri::command]
-async fn bd_sync(cwd: Option<String>) -> Result<(), String> {
-    let working_dir = cwd
-        .or_else(|| env::var("BEADS_PATH").ok())
-        .unwrap_or_else(|| {
-            env::current_dir()
-                .map(|p| p.to_string_lossy().to_string())
-                .unwrap_or_else(|_| ".".to_string())
-        });
+async fn bd_sync(cwd: Option<String>) -> Result<SyncOutcome, String> {
+    let working_dir = poll_project(cwd)?;
 
     let beads_dir = std::path::Path::new(&working_dir).join(".beads");
     if has_redirect(&beads_dir) {
         return Err("SYNC_REDIRECT_UNAVAILABLE".into());
     }
-    if project_uses_dolt(&beads_dir) {
-        log_info!("[bd_sync] Skipping Dolt project");
-        return Ok(());
+    if !beads_dir.is_dir() {
+        return Err(format!("Unknown Beads project path: {working_dir}"));
+    }
+    if project_uses_dolt(&beads_dir) || !supports_legacy_sync(get_cli_client_info())? {
+        log_info!("[bd_sync] Skipping legacy sync for {}", working_dir);
+        return Ok(SyncOutcome::Skipped);
     }
 
     let binary = get_cli_binary();
@@ -1909,7 +1919,7 @@ async fn bd_sync(cwd: Option<String>) -> Result<(), String> {
     // Reset cooldown so subsequent reads pick up the fresh sync
     let mut last = LAST_SYNC_TIME.lock().unwrap();
     *last = Some(Instant::now());
-    Ok(())
+    Ok(SyncOutcome::Synced)
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -2320,53 +2330,45 @@ fn read_ready(cwd: Option<&str>) -> Result<Vec<BdRawIssue>, String> {
 
 /// Batched poll: sync once, then run list and ready sequentially.
 ///
-/// POLL_MEMO: if mtime hasn't changed since the last poll AND the entry hasn't
+/// POLL_MEMO: if the database hasn't changed since the last poll AND the entry hasn't
 /// expired (TTL 60s), returns the cached result with 0 bd spawns.
 #[tauri::command]
 async fn bd_poll_data(cwd: Option<String>) -> Result<PollData, String> {
     log_info!("[bd_poll_data] Batched poll starting");
 
-    let cwd_ref = cwd.as_deref();
     let t_total = std::time::Instant::now();
-
-    // Resolve working directory once — needed for memo key and mtime checks.
-    let working_dir = cwd_ref
-        .map(String::from)
-        .or_else(|| env::var("BEADS_PATH").ok())
-        .unwrap_or_else(|| {
-            env::current_dir()
-                .map(|p| p.to_string_lossy().to_string())
-                .unwrap_or_else(|_| ".".to_string())
-        });
-
-    let beads_dir = std::path::Path::new(&working_dir).join(".beads");
-    let (current_mtime, mtime_gate) = get_beads_mtime_with_source(&beads_dir);
-
-    log_debug!("[poll-data] entry mtime={:?} gate={} cwd={}", current_mtime, mtime_gate, working_dir);
+    let path_error = |reason: String| {
+        log_warn!("[bd_poll_data] {reason}");
+        "POLL_PATH_UNAVAILABLE".to_string()
+    };
+    let working_dir = poll_project(cwd).map_err(path_error)?;
+    let cwd_ref = Some(working_dir.as_str());
+    let revision = poll_revision(&working_dir).map_err(path_error)?;
 
     // ---------------------------------------------------------------------------
-    // POLL_MEMO check — return cached result if mtime unchanged and TTL valid
+    // POLL_MEMO check — return cached result if revision unchanged and TTL valid
     // ---------------------------------------------------------------------------
     {
         let memo = POLL_MEMO.lock().unwrap();
         if let Some(entry) = memo.get(&working_dir) {
-            let mtime_equal = current_mtime
-                .map(|m| m == entry.mtime)
-                .unwrap_or(false);
+            let unchanged = revision.as_ref() == Some(&entry.revision);
             let age_secs = entry.captured_at.elapsed().as_secs();
             let ttl_ok = age_secs < POLL_MEMO_TTL_SECS;
 
             log_debug!(
-                "[perf:poll_memo] hit={} mtime_equal={} age_secs={} ttl_ok={} gate={}",
-                mtime_equal && ttl_ok, mtime_equal, age_secs, ttl_ok, mtime_gate
+                "[perf:poll_memo] hit={} unchanged={} age_secs={} ttl_ok={}",
+                unchanged && ttl_ok, unchanged, age_secs, ttl_ok
             );
 
-            if mtime_equal && ttl_ok {
+            if unchanged && ttl_ok {
                 // Cache hit — serve from memory, zero bd spawns
                 let raw_open  = entry.raw_open.clone();
                 let raw_closed = entry.raw_closed.clone();
                 let raw_ready  = entry.raw_ready.clone();
                 drop(memo); // release lock before transform
+                if let Some(revision) = revision {
+                    LAST_POLL_REVISION.lock().unwrap().insert(working_dir.clone(), revision);
+                }
 
                 let issues_count = raw_open.len() + raw_closed.len() + raw_ready.len();
                 let t_transform = std::time::Instant::now();
@@ -2455,34 +2457,19 @@ async fn bd_poll_data(cwd: Option<String>) -> Result<PollData, String> {
     log_info!("[bd_poll_data] Batched poll done: {} open, {} closed, {} ready",
         raw_open.len(), raw_closed.len(), raw_ready.len());
 
-    // ---------------------------------------------------------------------------
-    // Update LAST_KNOWN_MTIME and POLL_MEMO
-    // ---------------------------------------------------------------------------
-
-    // Use entry-time mtime: the data we just read corresponds to the filesystem
-    // state as of function entry. Any subsequent change (bd auto-flush, external
-    // CLI write) will advance the mtime beyond this value, so the next call to
-    // bd_check_changed or bd_poll_data will see mtime_equal=false → cache miss →
-    // fresh fetch. Capturing post-command mtime would absorb external writes that
-    // happened during our spawn into our cache key, masking them as "already seen".
-    if let Some(mtime) = current_mtime {
-        let mut map = LAST_KNOWN_MTIME.lock().unwrap();
-        map.insert(working_dir.clone(), mtime);
+    // Record the entry revision, never an external edit made while the CLI was running.
+    if let Some(revision) = revision {
+        LAST_POLL_REVISION.lock().unwrap().insert(working_dir.clone(), revision.clone());
 
         let mut memo = POLL_MEMO.lock().unwrap();
         memo.insert(working_dir.clone(), PollCacheEntry {
-            mtime,
+            revision,
             raw_open: raw_open.clone(),
             raw_closed: raw_closed.clone(),
             raw_ready: raw_ready.clone(),
             captured_at: std::time::Instant::now(),
         });
     }
-
-    log_debug!(
-        "[poll-data] entry mtime={:?} stored to LAST_KNOWN_MTIME and POLL_MEMO",
-        current_mtime
-    );
 
     // ---------------------------------------------------------------------------
     // Fire-and-forget: persist raw snapshot for stale-while-revalidate warm-up
@@ -2519,9 +2506,6 @@ async fn bd_poll_data(cwd: Option<String>) -> Result<PollData, String> {
     );
 
     // [perf] Dolt cold-start: log once per project per process lifetime.
-    // Canonicalize `working_dir` first: when cwd_ref is None and BEADS_PATH is unset, it
-    // can fall back to "." (Tauri-process cwd), which makes `project_uses_dolt(./.beads)`
-    // check the wrong directory and the coldstart set key collide across projects.
     {
         let working_dir_canon = std::fs::canonicalize(&working_dir)
             .map(|p| p.to_string_lossy().to_string())
@@ -2548,6 +2532,10 @@ async fn bd_poll_data(cwd: Option<String>) -> Result<PollData, String> {
 /// while `bd_poll_data` runs in parallel to produce fresh data.
 #[tauri::command]
 async fn bd_poll_data_cached(cwd: String) -> Result<Option<PollData>, String> {
+    // A snapshot keyed by the selected folder cannot identify a redirect's target.
+    if has_redirect(&PathBuf::from(&cwd).join(".beads")) {
+        return Ok(None);
+    }
     let t_start = std::time::Instant::now();
     let project_hash = hash_path_djb2(&cwd);
     let (cache, timings) = read_poll_cache_timed(&project_hash);
@@ -2583,21 +2571,51 @@ async fn bd_poll_data_cached(cwd: String) -> Result<Option<PollData>, String> {
     }))
 }
 
-/// Internal helper that returns the mtime AND a static tag indicating which gate
-/// produced the result: `"issues_jsonl"` (fast-path) or `"fallback"` (legacy walk).
-/// Callers that need the source tag use this directly; `get_beads_mtime` is a thin
-/// wrapper that discards the tag.
+fn poll_project(cwd: Option<String>) -> Result<String, String> {
+    cwd.or_else(|| env::var("BEADS_PATH").ok())
+        .filter(|path| std::path::Path::new(path).is_absolute())
+        .ok_or_else(|| "Unknown Beads project path".to_string())
+}
+
+/// bd resolves relative redirect paths from the project root, not from `.beads`.
+/// Keep the selected path as the IPC and memo key; only filesystem reads follow the redirect.
+fn poll_beads_dir(project: &str) -> Result<PathBuf, String> {
+    let root = std::path::Path::new(project);
+    let local = root.join(".beads");
+    if !root.is_absolute() || !local.is_dir() {
+        return Err(format!("Unknown Beads project path: {project}"));
+    }
+    if !has_redirect(&local) {
+        return Ok(local);
+    }
+    let redirect = fs::read_to_string(local.join("redirect")).map_err(|e| e.to_string())?;
+    let target = root.join(redirect.trim());
+    if !target.ends_with(".beads") || !target.is_dir() || has_redirect(&target) {
+        return Err(format!("Invalid .beads/redirect in {project}"));
+    }
+    target.canonicalize().map_err(|e| e.to_string())
+}
+
+fn poll_revision(project: &str) -> Result<Option<PollRevision>, String> {
+    let dir = poll_beads_dir(project)?;
+    let embedded = dir.join("embeddeddolt");
+    if embedded.is_dir() && project_uses_dolt(&dir) {
+        let metadata = fs::read(dir.join("metadata.json")).map_err(|e| e.to_string())?;
+        let config: serde_json::Value = serde_json::from_slice(&metadata).map_err(|e| e.to_string())?;
+        if config["dolt_mode"] != "server" {
+            let name = config["dolt_database"].as_str()
+                .filter(|s| std::path::Path::new(s).file_name() == Some(std::ffi::OsStr::new(s)))
+                .ok_or_else(|| format!("Unknown Embedded Dolt database in {project}"))?;
+            let manifest = embedded.join(name).join(".dolt/noms/manifest");
+            let bytes = fs::read(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
+            return Ok(Some(PollRevision::Embedded(manifest, bytes)));
+        }
+    }
+    Ok(get_beads_mtime(&dir).map(PollRevision::Mtime))
+}
+
+/// Legacy JSONL, SQLite and non-embedded Dolt projects keep their mtime gate.
 fn get_beads_mtime_with_source(beads_dir: &std::path::Path) -> (Option<std::time::SystemTime>, &'static str) {
-    // Fast-path: `.beads/issues.jsonl` is bd's JSONL export of all issues, written
-    // by auto-flush (5s debounce) after ANY mutation (`bd create`/`bd close`/
-    // `bd update`). Stable during idle and bd read ops (`bd list`, `bd show`).
-    // Verified 2026-04-24 on invest_fund_sharks (1040 issues):
-    // - idle 30s: stable
-    // - `bd list` / `bd show`: stable
-    // - `bd create` (regular, not --ephemeral): bumped
-    // - `bd close` / `bd update --priority`: bumped
-    // Fallback below handles: bd < 0.57 (no auto-flush), projects where JSONL
-    // is disabled, test fixtures.
     let issues_jsonl = beads_dir.join("issues.jsonl");
     if let Ok(meta) = fs::metadata(&issues_jsonl) {
         if let Ok(m) = meta.modified() {
@@ -2609,11 +2627,6 @@ fn get_beads_mtime_with_source(beads_dir: &std::path::Path) -> (Option<std::time
     (get_beads_mtime_fallback(beads_dir), "fallback")
 }
 
-/// Get the latest mtime used as the POLL_MEMO invalidation signal.
-/// Fast-path: `.beads/issues.jsonl` (bd's JSONL export, written by auto-flush after
-/// any mutation) — stable on reads, bumped on all mutations (create/close/update).
-/// Fallback: legacy mtime walk when issues.jsonl is absent (bd < 0.57, SQLite,
-/// non-Dolt projects, test fixtures).
 fn get_beads_mtime(beads_dir: &std::path::Path) -> Option<std::time::SystemTime> {
     get_beads_mtime_with_source(beads_dir).0
 }
@@ -2632,17 +2645,11 @@ fn get_beads_mtime_fallback(beads_dir: &std::path::Path) -> Option<std::time::Sy
         // Collect all .dolt/ directories to check:
         // - Legacy layout: .beads/.dolt/
         // - Nested layout (bd 0.52+): .beads/dolt/<name>/.dolt/
-        // - Embedded layout (newer bd): .beads/embeddeddolt/
         let mut dolt_dirs: Vec<std::path::PathBuf> = Vec::new();
 
         let legacy_dolt = beads_dir.join(".dolt");
         if legacy_dolt.is_dir() {
             dolt_dirs.push(legacy_dolt);
-        }
-
-        let embedded_dolt = beads_dir.join("embeddeddolt");
-        if embedded_dolt.is_dir() {
-            dolt_dirs.push(embedded_dolt);
         }
 
         let nested_dolt = beads_dir.join("dolt");
@@ -2692,55 +2699,26 @@ fn get_beads_mtime_fallback(beads_dir: &std::path::Path) -> Option<std::time::Sy
     }
 }
 
-/// Check if the beads database has changed since last check (via filesystem mtime).
-/// Returns true if changes detected or if this is the first check.
-/// This is extremely cheap — just a few stat() calls, no bd process spawns.
+/// Check the same filesystem revision used by the poll memo without running bd.
 #[tauri::command]
 async fn bd_check_changed(cwd: Option<String>) -> Result<bool, String> {
-    let working_dir = cwd
-        .or_else(|| env::var("BEADS_PATH").ok())
-        .unwrap_or_else(|| {
-            env::current_dir()
-                .map(|p| p.to_string_lossy().to_string())
-                .unwrap_or_else(|_| ".".to_string())
-        });
-
-    let beads_dir = std::path::Path::new(&working_dir).join(".beads");
-    let current_mtime = get_beads_mtime(&beads_dir);
-
-    let mut map = LAST_KNOWN_MTIME.lock().unwrap();
-    let previous = map.get(&working_dir).copied();
-
-    let result = match (current_mtime, previous) {
-        (Some(current), Some(prev)) => {
-            if current != prev {
-                map.insert(working_dir.clone(), current);
-                true
-            } else {
-                false
-            }
-        }
-        (Some(current), None) => {
-            // First check — store mtime, report changed so initial load happens
-            map.insert(working_dir.clone(), current);
-            true
-        }
-        (None, _) => {
-            // No database file found
-            log_warn!("[bd_check_changed] No beads database found in {}", working_dir);
-            true // Report changed to let caller handle missing db
-        }
-    };
-
-    log_debug!("[mtime] cwd={} prev={:?} curr={:?} changed={}", working_dir, previous, current_mtime, result);
-    Ok(result)
+    let project = poll_project(cwd)?;
+    let Some(current) = poll_revision(&project)? else { return Ok(true) };
+    let mut last = LAST_POLL_REVISION.lock().unwrap();
+    let changed = last.get(&project) != Some(&current);
+    // Only a successful poll acknowledges an embedded revision. A check after
+    // fetching must not consume a concurrent external write.
+    if changed && matches!(current, PollRevision::Mtime(_)) {
+        last.insert(project, current);
+    }
+    Ok(changed)
 }
 
-/// Reset the cached mtime for a specific project (or all projects).
+/// Reset the cached revision for a specific project (or all projects).
 /// Called from the frontend when switching projects to force a fresh poll.
 #[tauri::command]
 async fn bd_reset_mtime(cwd: Option<String>) -> Result<(), String> {
-    let mut map = LAST_KNOWN_MTIME.lock().unwrap();
+    let mut map = LAST_POLL_REVISION.lock().unwrap();
     if let Some(path) = cwd {
         log_info!("[bd_reset_mtime] Resetting mtime for: {}", path);
         map.remove(&path);
@@ -4829,10 +4807,7 @@ fn start_watching(
 
     log_info!("[watcher] start path={} session={}", path, watch_session_id);
 
-    let beads_dir = PathBuf::from(&path).join(".beads");
-    if !beads_dir.exists() {
-        return Err(format!(".beads directory not found at: {}", beads_dir.display()));
-    }
+    let beads_dir = poll_beads_dir(&path)?;
 
     let project_path = path.clone();
     let app_handle = app.clone();
@@ -4859,6 +4834,12 @@ fn start_watching(
                         .count();
                     if relevant_count == 0 {
                         return;
+                    }
+                    // Ignore embedded bd's own read-only manifest rewrites.
+                    if let Ok(Some(current @ PollRevision::Embedded(..))) = poll_revision(&project_path) {
+                        if LAST_POLL_REVISION.lock().unwrap().get(&project_path) == Some(&current) {
+                            return;
+                        }
                     }
 
                     let mut emit_now = false;
@@ -5383,8 +5364,15 @@ exec "$BD_TEST_BINARY" "$@"
         fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
         *CLI_BINARY.lock().unwrap() = cli.display().to_string();
         reset_bd_version_cache();
+        // Even a modern project without local Dolt markers must not run remote sync.
+        let unmarked = tempfile::tempdir().unwrap();
+        fs::create_dir(unmarked.path().join(".beads")).unwrap();
+        sync_bd_database(unmarked.path().to_str());
         let cwd = Some(project.path().display().to_string());
         tauri::async_runtime::block_on(async {
+            let direct = Some(target.path().display().to_string());
+            assert_eq!(bd_sync(direct.clone()).await.unwrap(), SyncOutcome::Skipped);
+            bd_poll_data(direct).await.unwrap();
             assert!(!bd_check_needs_migration(cwd.clone()).await.unwrap().needs_migration);
             let data = bd_poll_data(cwd.clone()).await.unwrap();
             assert!(data.open_issues.iter().any(|issue| issue.title == "redirected issue"));
@@ -5393,6 +5381,25 @@ exec "$BD_TEST_BINARY" "$@"
             assert!(!dir.join(".migrated-attachments").exists());
             let stale = r#"{"id":"old-1","external_ref":"att:old"}"#;
             fs::write(dir.join("issues.jsonl"), stale).unwrap();
+            let target_dir = target.path().join(".beads");
+            fs::write(target_dir.join("issues.jsonl"), stale).unwrap();
+            let data = bd_poll_data(cwd.clone()).await.unwrap();
+            assert!(POLL_MEMO.lock().unwrap().contains_key(cwd.as_ref().unwrap()));
+            bd_reset_mtime(cwd.clone()).await.unwrap();
+            bd_poll_data(cwd.clone()).await.unwrap();
+            assert!(!bd_check_changed(cwd.clone()).await.unwrap());
+            let out = Command::new(&binary).current_dir(target.path())
+                .args(["update", &data.open_issues[0].id, "--title", "externally updated"])
+                .output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert!(bd_check_changed(cwd.clone()).await.unwrap());
+            let refreshed = bd_poll_data(cwd.clone()).await.unwrap();
+            assert_eq!(refreshed.open_issues[0].title, "externally updated");
+            assert_eq!(fs::read_to_string(target_dir.join("issues.jsonl")).unwrap(), stale);
+            fs::write(dir.join("redirect"), "missing/.beads").unwrap();
+            assert!(bd_check_changed(cwd.clone()).await.is_err());
+            assert_eq!(bd_poll_data(cwd.clone()).await.err().as_deref(), Some("POLL_PATH_UNAVAILABLE"));
+            assert!(bd_poll_data_cached(cwd.clone().unwrap()).await.unwrap().is_none());
             assert!(!check_refs_migration(cwd.clone()).await.unwrap().needs_migration);
             assert!(migrate_attachment_refs(cwd.clone()).await.is_err());
             assert_eq!(fs::read_to_string(dir.join("issues.jsonl")).unwrap(), stale);
@@ -5541,11 +5548,10 @@ exec "$BD_TEST_BINARY" "$@"
             expected.sort();
             assert_eq!(expected.len(), count);
             assert_eq!(expected.contains(&waiting.as_str()), unblocked);
-            // Mirror emit_beads_changed: a watcher event invalidates this project's memo.
-            POLL_MEMO.lock().unwrap().remove(&tmp.path().display().to_string());
             let cwd = Some(tmp.path().display().to_string());
             tauri::async_runtime::block_on(async {
                 let direct = bd_ready(CwdOptions { cwd: cwd.clone() }).await.unwrap();
+                assert!(bd_check_changed(cwd.clone()).await.unwrap());
                 let poll = bd_poll_data(cwd).await.unwrap();
                 for issues in [direct, poll.ready_issues.unwrap()] {
                     let mut ids: Vec<_> = issues.into_iter().map(|i| i.id).collect();
@@ -5561,6 +5567,8 @@ exec "$BD_TEST_BINARY" "$@"
         };
         create(5);
         check(5, false);
+        assert!(!tmp.path().join(".beads/issues.jsonl").exists());
+        assert!(POLL_MEMO.lock().unwrap().contains_key(&tmp.path().display().to_string()));
         bd(&["gate", "resolve", gate["id"].as_str().unwrap()]);
         check(6, true);
         create(95);
@@ -5577,12 +5585,13 @@ exec "$BD_TEST_BINARY" "$@"
             fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
             tauri::async_runtime::block_on(set_cli_binary_path(cli.display().to_string())).unwrap();
             let path = tmp.path().display().to_string();
-            POLL_MEMO.lock().unwrap().remove(&path);
+            bd(&["create", "after failure", "--silent"]);
             let poll = tauri::async_runtime::block_on(bd_poll_data(Some(path.clone()))).unwrap();
             assert!(!poll.open_issues.is_empty());
             assert!(poll.ready_issues.is_none());
             assert!(poll.ready_error.unwrap().contains("ready refused"));
-            assert!(!POLL_MEMO.lock().unwrap().contains_key(&path));
+            tauri::async_runtime::block_on(set_cli_binary_path(binary.clone())).unwrap();
+            check(102, true);
         }
     }
 
@@ -6191,9 +6200,37 @@ exit 1
         assert!(ready_args(None).is_empty());
     }
 
+    #[test]
+    fn supports_legacy_sync_distinguishes_remote_and_unknown_clients() {
+        assert_eq!(supports_legacy_sync(Some((CliClient::Br, 0, 1, 13))), Ok(true));
+        assert_eq!(supports_legacy_sync(Some((CliClient::Bd, 0, 49, 6))), Ok(true));
+        assert_eq!(supports_legacy_sync(Some((CliClient::Bd, 0, 55, 0))), Ok(true));
+        assert_eq!(supports_legacy_sync(Some((CliClient::Bd, 0, 56, 0))), Ok(false));
+        assert_eq!(supports_legacy_sync(Some((CliClient::Bd, 1, 3, 4))), Ok(false));
+        assert_eq!(supports_legacy_sync(Some((CliClient::Bd, 1, 4, 0))), Ok(false));
+        assert_eq!(supports_legacy_sync(None), Err("SYNC_CLI_UNKNOWN"));
+        assert_eq!(supports_legacy_sync(Some((CliClient::Unknown, 1, 0, 0))), Err("SYNC_CLI_UNKNOWN"));
+    }
+
     // -------------------------------------------------------------------------
     // get_beads_mtime / get_beads_mtime_with_source
     // -------------------------------------------------------------------------
+
+    #[test]
+    fn poll_revision_follows_relative_redirect_and_rejects_unknown_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_str().unwrap();
+        let dir = tmp.path().join(".beads");
+        let target = tmp.path().join("other/.beads");
+        assert!(poll_revision(root).is_err());
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("redirect"), "other/.beads\n").unwrap();
+        assert!(poll_revision(root).is_err());
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("issues.jsonl"), "{}").unwrap();
+        assert_eq!(poll_beads_dir(root).unwrap(), target.canonicalize().unwrap());
+        assert!(matches!(poll_revision(root), Ok(Some(PollRevision::Mtime(_)))));
+    }
 
     /// When `.beads/issues.jsonl` exists, get_beads_mtime returns its mtime
     /// and ignores changes to other files in .beads/.

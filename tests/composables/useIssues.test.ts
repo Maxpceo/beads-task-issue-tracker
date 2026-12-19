@@ -4,7 +4,7 @@ import type { Issue } from '~/types/issue'
 import { makeDeferred } from '../helpers/deferred'
 import { useFilters } from '~/composables/useFilters'
 import { useExclusionFilters } from '~/composables/useExclusionFilters'
-import { bdAddComment, bdCreate, bdDelete, bdPollData, bdList, bdShow, bdSearch, bdUpdate, logFrontend } from '~/utils/bd-api'
+import { bdAddComment, bdCheckChanged, bdCreate, bdDelete, bdPollData, bdList, bdShow, bdSearch, bdUpdate, logFrontend } from '~/utils/bd-api'
 import type { PollData } from '~/utils/bd-api'
 
 // Мокируем все composable-зависимости useIssues до импорта
@@ -38,6 +38,7 @@ vi.mock('~/utils/bd-api', () => ({
   bdRemoveDependency: vi.fn().mockResolvedValue(undefined),
   bdAddRelation: vi.fn().mockResolvedValue(undefined),
   bdRemoveRelation: vi.fn().mockResolvedValue(undefined),
+  bdCheckChanged: vi.fn(),
   bdPollData: vi.fn().mockResolvedValue({ openIssues: [], closedIssues: [], readyIssues: [] }),
   bdPollDataCached: vi.fn().mockResolvedValue(null),
   bdSearch: vi.fn().mockResolvedValue([]),
@@ -320,6 +321,27 @@ describe('fetchPollData — stale-path guard', () => {
 
     expect(result).toBeNull()
     expect(error.value).toBe('bd error')
+  })
+
+  it('warns when a redirect breaks with rows on screen and retries even if the revision is unchanged', async () => {
+    const { fetchPollData, checkPollChanged, issues, pollPathWarning } = useIssues()
+    const data = { openIssues: [makeIssue('A-1')], closedIssues: [], readyIssues: [] }
+    vi.mocked(bdPollData).mockResolvedValue(data)
+    await fetchPollData()
+    vi.mocked(bdCheckChanged).mockRejectedValueOnce('Invalid .beads/redirect')
+    expect(await checkPollChanged()).toBe(false)
+    expect(issues.value).toHaveLength(1)
+    expect(pollPathWarning.value).toBe('page.pollPathUnavailable')
+    vi.mocked(bdCheckChanged).mockResolvedValueOnce(false)
+    expect(await checkPollChanged()).toBe(true)
+    await fetchPollData()
+    expect(pollPathWarning.value).toBeNull()
+
+    vi.mocked(bdPollData).mockRejectedValueOnce('POLL_PATH_UNAVAILABLE')
+    await fetchPollData()
+    expect(pollPathWarning.value).toBe('page.pollPathUnavailable')
+    beadsPathRef.value = '/other'
+    expect(pollPathWarning.value).toBeNull()
   })
 
   it('shows both schema versions instead of suggesting repair or storage migration', async () => {

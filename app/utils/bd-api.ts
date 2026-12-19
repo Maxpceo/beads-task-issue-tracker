@@ -347,8 +347,7 @@ export async function bdCleanupStaleLocks(path?: string): Promise<{ removed: str
 // ============================================================================
 
 /**
- * Check if the beads database has changed since last check (filesystem mtime).
- * Extremely cheap — just 1-2 stat() calls, no bd process spawns.
+ * Compare the embedded manifest or legacy mtime without running bd.
  * Returns true if changes detected or first check.
  */
 export async function bdCheckChanged(path?: string): Promise<boolean> {
@@ -371,7 +370,7 @@ export async function bdResetMtime(path?: string): Promise<void> {
 
 /**
  * Batched poll: fetches open + closed + ready issues in a single IPC call.
- * Syncs once, then runs the list and ready commands sequentially on the backend.
+ * Runs legacy JSONL sync when applicable, then list and ready sequentially.
  * Replaces 3 separate IPC calls for lower overhead.
  */
 export interface PollData {
@@ -613,12 +612,10 @@ export async function bdRemoveRelation(id1: string, id2: string, path?: string):
   throw new Error('Relation management is only available in the desktop app')
 }
 
-export async function bdSync(path?: string): Promise<void> {
-  if (isTauri()) {
-    return invoke<void>('bd_sync', { cwd: path })
-  }
-
-  // Web fallback - no-op (sync not available in web mode)
+/** Only the legacy JSONL command can report success. A CLI failure rejects. */
+export async function bdSync(path?: string): Promise<'synced' | 'skipped'> {
+  if (!isTauri()) return 'skipped'
+  return invoke('bd_sync', { cwd: path })
 }
 
 // ============================================================================

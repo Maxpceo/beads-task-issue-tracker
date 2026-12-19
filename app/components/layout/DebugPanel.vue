@@ -356,7 +356,7 @@ onUnmounted(() => {
             </svg>
             {{ isForceSyncing ? t('layout.debug.syncing') : t('layout.debug.forceSync') }}
           </Button>
-          <span v-if="syncMessage && lastSyncSuccess" class="text-green-500 text-xs ml-1">{{ syncMessage }}</span>
+          <span v-if="syncMessage" role="status" class="text-xs ml-1" :class="lastSyncSuccess ? 'text-foreground' : 'text-muted-foreground'">{{ syncMessage }}</span>
         </template>
 
         <!-- Pipeline tab buttons -->

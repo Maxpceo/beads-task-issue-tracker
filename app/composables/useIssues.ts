@@ -2,7 +2,7 @@ import { ref, computed, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Issue, CreateIssuePayload, UpdateIssuePayload } from '~/types/issue'
 import { useNotification } from '~/composables/useNotification'
-import { bdList, bdCount, bdShow, bdCreate, bdUpdate, bdClose, bdDelete, bdAddComment, bdAddDependency, bdRemoveDependency, bdAddRelation, bdRemoveRelation, bdPollData, bdPollDataCached, bdSearch, bdLabelAdd, bdLabelRemove, logFrontend, type BdListOptions, type PollData } from '~/utils/bd-api'
+import { bdList, bdCount, bdShow, bdCreate, bdUpdate, bdClose, bdDelete, bdAddComment, bdAddDependency, bdRemoveDependency, bdAddRelation, bdRemoveRelation, bdCheckChanged, bdPollData, bdPollDataCached, bdSearch, bdLabelAdd, bdLabelRemove, logFrontend, type BdListOptions, type PollData } from '~/utils/bd-api'
 import { useProjectStorage } from '~/composables/useProjectStorage'
 import { useDashboard } from '~/composables/useDashboard'
 import {
@@ -191,6 +191,21 @@ export function useIssues() {
   const { checkError: checkRepairError } = useRepairDatabase()
   const { checkError: checkMigrateError } = useMigrateToDolt()
 
+  const failedPollPath = ref<string | null>(null)
+  const pollPathWarning = computed(() => failedPollPath.value === beadsPath.value
+    ? t('page.pollPathUnavailable') : null)
+
+  async function checkPollChanged(path = getPath()): Promise<boolean> {
+    try {
+      const changed = await bdCheckChanged(path)
+      // Retry the read after recovery even if the restored manifest is identical.
+      return path === getPath() && (changed || !!pollPathWarning.value)
+    } catch {
+      if (path === getPath()) failedPollPath.value = beadsPath.value
+      return false
+    }
+  }
+
   const schemaWarning = computed(() => {
     const refusal = schemaRefusal.value
     return refusal && refusal.path === beadsPath.value
@@ -329,6 +344,7 @@ export function useIssues() {
         logFrontend('debug', `[fetchPollData] bail: path ${pathAtStart}→${beadsPath.value}`).catch(() => {})
         return null
       }
+      failedPollPath.value = null
       schemaRefusal.value = null
 
       const mergedIssues = [...(data.openIssues || []), ...(data.closedIssues || [])]
@@ -411,6 +427,10 @@ export function useIssues() {
       if (beadsPath.value !== pathAtStart) {
         const msg = e instanceof Error ? e.message : String(e)
         logFrontend('warn', `[fetchPollData] suppressed stale-path error: ${msg} (was=${pathAtStart})`).catch(() => {})
+        return null
+      }
+      if (e === 'POLL_PATH_UNAVAILABLE') {
+        failedPollPath.value = pathAtStart
         return null
       }
       error.value = loadFailure(e, 'Failed to fetch poll data')
@@ -968,6 +988,8 @@ export function useIssues() {
     isLoading,
     isUpdating,
     error,
+    checkPollChanged,
+    pollPathWarning,
     schemaWarning,
     // Pagination
     currentPage,

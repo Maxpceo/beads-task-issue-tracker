@@ -60,7 +60,7 @@ Net effect: a burst of CLI writes spread over <2 s typically produces **one** `b
 Each debounced batch is processed as follows:
 
 1. **Filter**: `should_process_watcher_event()` accepts only `DebouncedEventKind::Any | AnyContinuous` inside `.beads/`. Excluded: `.dolt/stats/`, `.dolt/tmp/`, `.dolt/.tmp/`, and files ending in `.lock`, `.tmp`, `.swp`, `~`.
-2. **Skip if 0 relevant events** in the batch — no emit, no state update.
+2. **Skip** batches without relevant events. For Embedded Dolt, also skip unchanged manifest contents: `bd list` and `bd ready` can rewrite the manifest without changing it.
 3. **Emit immediately** if `elapsed_since_last_emit >= min_interval` (or no prior emit this session).
 4. **Suppress + schedule flush** otherwise: `pending=true`, `suppressed_batches += 1`, spawn `schedule_pending_watcher_emit()` once (guarded by `flush_scheduled` flag).
 
@@ -75,6 +75,8 @@ A background thread waits with `wait_time` equal to the **remaining `min_interva
 ### Watch mode
 
 Watch `.beads/` with `notify::RecursiveMode::Recursive` if `project_uses_dolt`, otherwise `notify::RecursiveMode::NonRecursive` (Dolt changes live under `.dolt/` subdirectories; JSONL/SQLite target files sit at `.beads/` root).
+
+For `.beads/redirect`, watch the target directory but keep the selected project path in events and `POLL_MEMO`. The fallback check and memo compare the path and contents of `embeddeddolt/<dolt_database>/.dolt/noms/manifest` before considering any JSONL export.
 
 ### beads.log counter legend
 
@@ -95,7 +97,7 @@ Log line examples:
 
 ### Interaction with TS-side cooldown
 
-`notifySelfWrite()` arms `SELF_TRIGGER_COOLDOWN_MS` in `useChangeDetection.ts` after local writes, not after every poll. When a watcher event reaches `onChanged` in `app/pages/index.vue`, it sets `skipMtimeCheck` and calls `requestImmediatePoll()`. The next poll skips its initial `bdCheckChanged()` call. Rust's `bd_poll_data` captures the timestamp before running the CLI, while the frontend calls `bdCheckChanged()` again after fetching the data.
+`notifySelfWrite()` arms `SELF_TRIGGER_COOLDOWN_MS` in `useChangeDetection.ts` after local writes, not after every poll. When a watcher event reaches `onChanged` in `app/pages/index.vue`, it sets `skipMtimeCheck` and calls `requestImmediatePoll()`. The next poll skips its initial `bdCheckChanged()` call. Rust's `bd_poll_data` captures the revision before running the CLI. The post-fetch `bdCheckChanged()` acknowledges legacy timestamps but does not consume concurrent Embedded Dolt changes.
 
 ## Tauri MCP
 
