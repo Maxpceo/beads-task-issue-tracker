@@ -9,6 +9,7 @@ import { LinkifiedText } from '~/components/ui/linkified-text'
 
 const props = defineProps<{
   comments: Comment[]
+  incomplete?: boolean
   readonly?: boolean
 }>()
 
@@ -154,7 +155,7 @@ const handleSubmit = () => {
           <polyline points="6 9 12 15 18 9" />
         </svg>
         <h4 class="text-[10px] font-medium uppercase tracking-wide text-muted-foreground group-hover:text-foreground transition-colors">
-          {{ t('details.comments.heading', { count: comments.length }) }}
+          {{ incomplete ? $t('details.comments.incomplete') : $t('details.comments.heading', { count: comments.length }) }}
         </h4>
       </button>
 
@@ -233,7 +234,7 @@ const handleSubmit = () => {
         </div>
       </div>
 
-      <div v-else class="text-center text-muted-foreground text-xs py-3">
+      <div v-else-if="!incomplete" class="text-center text-muted-foreground text-xs py-3">
         {{ t('details.comments.empty') }}
       </div>
 

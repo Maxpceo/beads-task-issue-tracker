@@ -451,6 +451,10 @@ const formatEstimate = (minutes: number) => {
       </div>
     </div>
 
+    <p v-if="issue.dependentsIncomplete" role="status" class="text-xs text-muted-foreground">
+      {{ $t('details.dependentsIncomplete') }}
+    </p>
+
     <!-- Parent Section (only if exists) -->
     <div v-if="issue.parent">
       <button
@@ -536,7 +540,7 @@ const formatEstimate = (minutes: number) => {
             </div>
           </div>
         </template>
-        <p v-else class="text-xs text-muted-foreground">{{ t('details.empty.children') }}</p>
+        <p v-else-if="!issue.dependentsIncomplete" class="text-xs text-muted-foreground">{{ t('details.empty.children') }}</p>
       </div>
     </div>
 

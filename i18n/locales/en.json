@@ -625,8 +625,10 @@
       "save": "Save",
       "saving": "Saving..."
     },
+    "dependentsIncomplete": "Some linked issues may not be shown.",
     "comments": {
       "heading": "Comments ({count})",
+      "incomplete": "Comments not fully loaded",
       "toc": "Comments table of contents",
       "empty": "No comments yet",
       "placeholder": "Add a comment...",

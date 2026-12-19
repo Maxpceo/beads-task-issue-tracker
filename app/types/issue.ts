@@ -57,6 +57,9 @@ export interface Issue {
   startedAt?: string | null
   closedAt?: string
   comments: Comment[]
+  /** A missing collection or failed detail read is not a confirmed empty list. */
+  commentsIncomplete?: boolean
+  dependentsIncomplete?: boolean
   blockedBy?: string[]
   blocks?: string[]
   externalRef?: string

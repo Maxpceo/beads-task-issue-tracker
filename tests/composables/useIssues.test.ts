@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref } from 'vue'
 import type { Issue } from '~/types/issue'
 import { makeDeferred } from '../helpers/deferred'
-import { bdCreate, bdDelete, bdPollData, bdList, bdShow, bdSearch, bdUpdate, logFrontend } from '~/utils/bd-api'
+import { bdAddComment, bdCreate, bdDelete, bdPollData, bdList, bdShow, bdSearch, bdUpdate, logFrontend } from '~/utils/bd-api'
 import type { PollData } from '~/utils/bd-api'
 
 // Мокируем все composable-зависимости useIssues до импорта
@@ -31,7 +31,7 @@ vi.mock('~/utils/bd-api', () => ({
   bdUpdate: vi.fn().mockResolvedValue(null),
   bdClose: vi.fn().mockResolvedValue(false),
   bdDelete: vi.fn().mockResolvedValue(undefined),
-  bdAddComment: vi.fn().mockResolvedValue(undefined),
+  bdAddComment: vi.fn().mockResolvedValue({ success: true }),
   bdAddDependency: vi.fn().mockResolvedValue(undefined),
   bdRemoveDependency: vi.fn().mockResolvedValue(undefined),
   bdAddRelation: vi.fn().mockResolvedValue(undefined),
@@ -454,6 +454,117 @@ describe('updateIssue', () => {
     vi.mocked(bdShow).mockResolvedValueOnce({ ...original, ...draft })
     await fetchIssue(original.id)
     expect(selectedIssue.value?.title).toBe(draft.title)
+  })
+})
+
+describe('fetchIssue — comments and reverse links', () => {
+  beforeEach(() => {
+    beadsPathRef.value = '/proj/A'
+    resetForTests()
+    vi.mocked(bdShow).mockReset()
+  })
+
+  it('shows the saved body and links once after add, list refresh, poll and reopen', async () => {
+    const { issues, selectIssue, selectedIssue, addComment, fetchIssues, fetchPollData, fetchIssue } = useIssues()
+    const parent = makeIssue('a-1')
+    const row = makeIssue('a-1.1')
+    const child = makeIssue('a-1.1.1')
+    const comments = [{ id: 'c', author: 'Lab', content: 'Probe', createdAt: row.createdAt }]
+    const full = { ...row, comments, commentCount: 1, children: [child], blockedBy: ['up'], blocks: ['down'],
+      parent: { ...parent, title: '' } }
+    const rows = [parent, { ...row, commentCount: 1, commentsIncomplete: true, dependentsIncomplete: true }, child]
+    issues.value = [parent, row, child]
+    selectIssue(row)
+    vi.mocked(bdShow).mockImplementation(async () => ({ ...full }))
+    expect(await addComment(row.id, 'Probe')).toBe(true)
+    const check = () => {
+      expect(selectedIssue.value).toMatchObject({ comments, commentCount: 1, blockedBy: ['up'], blocks: ['down'],
+        parent: { id: parent.id, title: parent.title }, children: [{ id: child.id }] })
+    }
+    check()
+    vi.mocked(bdList).mockResolvedValueOnce(rows)
+    await fetchIssues()
+    check()
+    vi.mocked(bdPollData).mockResolvedValueOnce({ openIssues: rows, closedIssues: [], readyIssues: [] })
+    await fetchPollData()
+    check()
+    expect(bdShow).toHaveBeenCalledTimes(1)
+    selectIssue(null)
+    await fetchIssue(row.id)
+    check()
+  })
+
+  it('reloads only the open issue when comment_count changes without updated_at', async () => {
+    const { selectIssue, selectedIssue, fetchPollData } = useIssues()
+    const row = makeIssue('a-1')
+    selectIssue(row)
+    const comments = [{ id: 'c', author: 'Lab', content: 'External', createdAt: row.createdAt }]
+    vi.mocked(bdShow).mockResolvedValueOnce({ ...row, comments, commentCount: 1 })
+    vi.mocked(bdPollData).mockResolvedValueOnce({
+      openIssues: [{ ...row, commentCount: 1 }, makeIssue('a-2')], closedIssues: [], readyIssues: [],
+    })
+    await fetchPollData()
+    expect(bdShow).toHaveBeenCalledTimes(1)
+    expect(selectedIssue.value?.comments).toEqual(comments)
+  })
+
+  it('marks failed and partial reads, keeps known details, and accepts confirmed empty collections', async () => {
+    const { fetchIssue, selectIssue, selectedIssue, addComment } = useIssues()
+    const row = makeIssue('a-1')
+    const comments = [{ id: 'c', author: 'Lab', content: 'Saved', createdAt: row.createdAt }]
+    selectIssue({ ...row, comments, blocks: ['down'] })
+    vi.mocked(bdShow).mockRejectedValueOnce('unavailable')
+      .mockResolvedValueOnce({ ...row, commentsIncomplete: true, dependentsIncomplete: true })
+      .mockResolvedValueOnce({ ...row, commentCount: 0, dependentCount: 0 })
+    for (let i = 0; i < 2; i++) {
+      await fetchIssue(row.id)
+      expect(selectedIssue.value).toMatchObject({ comments, blocks: ['down'], commentsIncomplete: true, dependentsIncomplete: true })
+    }
+    await fetchIssue(row.id)
+    expect(selectedIssue.value?.comments).toEqual([])
+    expect(selectedIssue.value?.commentsIncomplete).toBeFalsy()
+    expect(selectedIssue.value?.blocks).toBeUndefined()
+    vi.mocked(bdAddComment).mockRejectedValueOnce('refused')
+    expect(await addComment(row.id, 'Rejected')).toBe(false)
+  })
+
+  it('merges partial collections by ID without losing details or duplicating entries', async () => {
+    const { fetchIssue, selectIssue, selectedIssue } = useIssues()
+    const row = makeIssue('a-1')
+    const comment = { id: 'c1', author: 'Lab', content: 'First', createdAt: row.createdAt }
+    const next = { ...comment, id: 'c2', content: 'Second' }
+    const child = makeIssue('a-1.1')
+    const another = makeIssue('a-1.2')
+    selectIssue({ ...row, comments: [comment], blocks: ['b1', 'b2'], children: [child, another] })
+    vi.mocked(bdShow).mockResolvedValueOnce({
+      ...row, commentsIncomplete: true, commentCount: 2, comments: [next],
+      dependentsIncomplete: true, blocks: ['b2', 'b3'], children: [{ ...another, title: 'Updated' }],
+    })
+    await fetchIssue(row.id)
+    expect(selectedIssue.value).toMatchObject({
+      comments: [comment, next], blocks: ['b1', 'b2', 'b3'], children: [child, { ...another, title: 'Updated' }],
+    })
+  })
+
+  it('refreshes the selected blocker after removing a reverse dependency', async () => {
+    const { selectIssue, selectedIssue, removeDependency } = useIssues()
+    const blocker = makeIssue('a-1')
+    selectIssue({ ...blocker, blocks: ['a-2'] })
+    vi.mocked(bdShow).mockResolvedValueOnce(blocker)
+    expect(await removeDependency('a-2', blocker.id)).toBe(true)
+    expect(bdShow).toHaveBeenCalledWith(blocker.id, '/proj/A')
+    expect(selectedIssue.value?.blocks).toBeUndefined()
+  })
+
+  it('ignores a late response from the previously selected issue', async () => {
+    const { fetchIssue, selectIssue, selectedIssue } = useIssues()
+    const stale = makeDeferred<Issue>()
+    vi.mocked(bdShow).mockReturnValueOnce(stale.promise)
+    const first = fetchIssue('a-1')
+    selectIssue(makeIssue('a-2'))
+    stale.resolve(makeIssue('a-1'))
+    await first
+    expect(selectedIssue.value?.id).toBe('a-2')
   })
 })
 

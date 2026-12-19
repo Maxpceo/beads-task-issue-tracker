@@ -51,6 +51,7 @@ export function setLocalWriteNotifier(fn: (() => void) | null) {
 // Shared state across all components (singleton pattern)
 const issues = ref<Issue[]>([])
 const selectedIssue = ref<Issue | null>(null)
+let detailRequest = 0
 const isLoading = ref(false)
 const isUpdating = ref(false)
 const error = ref<string | null>(null)
@@ -90,6 +91,10 @@ export function resetForTests() {
   lastKnownUpdated.value = null
   newlyAddedIds.value = new Set()
   projectSwitchingDepth.value = 0
+}
+
+function mergePartialDetails<T extends { id: string }>(known: T[], incoming: T[]): T[] {
+  return [...new Map([...known, ...incoming].map(item => [item.id, item])).values()]
 }
 
 const markAsNewlyAdded = (id: string) => {
@@ -207,6 +212,20 @@ export function useIssues() {
   // Helper to get the current path (for IPC or web)
   const getPath = () => beadsPath.value && beadsPath.value !== '.' ? beadsPath.value : undefined
 
+  // bd can add a comment without changing updated_at. Never replace the open
+  // card with a list row: it may have counts but no bodies or reverse links.
+  const refreshSelectedIssue = (rows: Issue[]) => {
+    const current = selectedIssue.value
+    if (!current) return
+    const row = rows.find(i => i.id === current.id)
+    if (!row) {
+      selectIssue(null)
+    } else if (row.updatedAt !== current.updatedAt
+      || (row.commentCount != null && row.commentCount !== (current.commentCount ?? current.comments.length))) {
+      void fetchIssue(row.id)
+    }
+  }
+
   const fetchIssues = async (options?: FetchOptions) => {
     const { ignoreFilters = false, silent = false, skipNotifications = false } = options ?? {}
     if (!silent) {
@@ -261,17 +280,7 @@ export function useIssues() {
         issues.value = newIssues
       }
 
-      // Sync selectedIssue with updated data (e.g., if modified externally via CLI)
-      // Check even if list signature unchanged — selectedIssue may be stale from a
-      // previous bdShow while the list was already updated by an earlier poll
-      if (selectedIssue.value) {
-        const updatedSelected = newIssues.find(i => i.id === selectedIssue.value!.id)
-        if (!updatedSelected) {
-          selectedIssue.value = null
-        } else if (updatedSelected.updatedAt !== selectedIssue.value.updatedAt) {
-          fetchIssue(updatedSelected.id)
-        }
-      }
+      refreshSelectedIssue(newIssues)
 
       // Update polling state
       lastKnownCount.value = newIssues.length
@@ -377,17 +386,7 @@ export function useIssues() {
         issues.value = newIssues
       }
 
-      // Sync selectedIssue with updated data (check even if list signature unchanged,
-      // because selectedIssue may be stale from a previous bdShow while the list was
-      // already updated by an earlier poll before the issue was selected)
-      if (selectedIssue.value) {
-        const updatedSelected = newIssues.find(i => i.id === selectedIssue.value!.id)
-        if (!updatedSelected) {
-          selectedIssue.value = null
-        } else if (updatedSelected.updatedAt !== selectedIssue.value.updatedAt) {
-          fetchIssue(updatedSelected.id)
-        }
-      }
+      refreshSelectedIssue(newIssues)
 
       // Update polling state
       lastKnownCount.value = newIssues.length
@@ -542,11 +541,13 @@ export function useIssues() {
   )
 
   const fetchIssue = async (id: string) => {
+    const request = ++detailRequest
     error.value = null
     const pathAtStart = beadsPath.value
 
     try {
       const data = await bdShow(id, getPath())
+      if (request !== detailRequest) return null
 
       if (beadsPath.value !== pathAtStart) {
         logFrontend('debug', `[fetchIssue] bail: path ${pathAtStart}→${beadsPath.value}`).catch(() => {})
@@ -559,20 +560,25 @@ export function useIssues() {
         return null
       }
 
-      // Enrich parent/children from loaded issues list (bd >= 0.50 doesn't return these)
-      if (!data.parent?.id) {
-        const lastDot = data.id.lastIndexOf('.')
-        if (lastDot !== -1 && /^\d+$/.test(data.id.slice(lastDot + 1))) {
-          const parentIssue = issues.value.find(i => i.id === data.id.slice(0, lastDot))
-          if (parentIssue) {
-            data.parent = { id: parentIssue.id, title: parentIssue.title, status: parentIssue.status, priority: parentIssue.priority }
-          }
+      const previous = selectedIssue.value
+      if (previous?.id === id) {
+        if (data.commentsIncomplete) data.comments = mergePartialDetails(previous.comments, data.comments)
+        if (data.dependentsIncomplete) {
+          data.blocks = [...new Set([...(previous.blocks ?? []), ...(data.blocks ?? [])])]
+          data.children = mergePartialDetails(previous.children ?? [], data.children ?? [])
         }
       }
+
+      // show may supply just the parent ID. Use the list for display metadata
+      // and only derive children when the CLI did not provide them.
+      const parentId = getParentIdFromIssue(data)
+      const parent = issues.value.find(i => i.id === parentId)
+      if (parent) {
+        data.parent = { id: parent.id, title: parent.title, status: parent.status, priority: parent.priority }
+      }
       if (!data.children?.length) {
-        const prefix = data.id + '.'
         const children = issues.value
-          .filter(i => i.id.startsWith(prefix) && !i.id.slice(prefix.length).includes('.'))
+          .filter(i => getParentIdFromIssue(i) === data.id)
           .map(i => ({ id: i.id, title: i.title, status: i.status, priority: i.priority }))
         if (children.length) {
           data.children = children
@@ -591,12 +597,16 @@ export function useIssues() {
 
       return data
     } catch (e) {
+      if (request !== detailRequest) return null
       if (beadsPath.value !== pathAtStart) {
         const msg = e instanceof Error ? e.message : String(e)
         logFrontend('warn', `[fetchIssue] suppressed stale-path error: ${msg} (was=${pathAtStart})`).catch(() => {})
         return null
       }
-      error.value = e instanceof Error ? e.message : 'Failed to fetch issue'
+      if (selectedIssue.value?.id === id) {
+        selectedIssue.value = { ...selectedIssue.value, commentsIncomplete: true, dependentsIncomplete: true }
+      }
+      error.value = e instanceof Error ? e.message : String(e)
       return null
     }
   }
@@ -732,15 +742,19 @@ export function useIssues() {
   }
 
   const selectIssue = (issue: Issue | null) => {
+    detailRequest++
     selectedIssue.value = issue
   }
 
   const addComment = async (id: string, content: string) => {
+    const pathAtStart = beadsPath.value
     isUpdating.value = true
     error.value = null
 
     try {
-      await bdAddComment(id, content, getPath())
+      const result = await bdAddComment(id, content, getPath())
+      if (!result.success) return false
+      if (beadsPath.value !== pathAtStart) return true
       localWriteNotifier?.()
 
       // Refetch the issue to get updated comments
@@ -793,9 +807,9 @@ export function useIssues() {
       await bdRemoveDependency(issueId, blockerId, getPath())
       localWriteNotifier?.()
 
-      // Refetch the issue to get updated dependencies
-      if (selectedIssue.value?.id === issueId) {
-        await fetchIssue(issueId)
+      const selected = selectedIssue.value?.id
+      if (selected === issueId || selected === blockerId) {
+        await fetchIssue(selected)
       }
 
       return true
@@ -862,6 +876,7 @@ export function useIssues() {
 
   // Clear all issues data (used when removing last favorite)
   const clearIssues = () => {
+    detailRequest++
     issues.value = []
     selectedIssue.value = null
     lastKnownCount.value = 0

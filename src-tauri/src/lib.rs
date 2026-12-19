@@ -402,6 +402,7 @@ pub struct BdRawIssue {
     pub blocked_by: Option<Vec<String>>,
     pub blocks: Option<Vec<String>>,
     pub comments: Option<Vec<BdRawComment>>,
+    pub comments_omitted: Option<bool>,
     pub external_ref: Option<String>,
     pub estimate: Option<i32>,
     pub design: Option<String>,
@@ -448,6 +449,10 @@ pub struct Issue {
     #[serde(rename = "startedAt")]
     pub started_at: Option<String>,
     pub comments: Vec<Comment>,
+    #[serde(rename = "commentsIncomplete")]
+    pub comments_incomplete: bool,
+    #[serde(rename = "dependentsIncomplete")]
+    pub dependents_incomplete: bool,
     #[serde(rename = "blockedBy")]
     pub blocked_by: Option<Vec<String>>,
     pub blocks: Option<Vec<String>>,
@@ -683,6 +688,14 @@ fn is_well_formed_issue_id(id: &str) -> bool {
     !id.is_empty() && !id.contains(':')
 }
 
+/// bd omits empty arrays with a zero count. Without either field the size is unknown.
+fn collection_incomplete<T>(items: Option<&[T]>, count: Option<i32>) -> bool {
+    match items {
+        Some(items) => count.is_some_and(|n| n > items.len() as i32),
+        None => count != Some(0),
+    }
+}
+
 fn transform_issue(raw: BdRawIssue) -> Issue {
     // Parent info - dependencies array now contains relationship info, not full issue details
     // For now, we just use the parent ID if available
@@ -795,6 +808,10 @@ fn transform_issue(raw: BdRawIssue) -> Issue {
         updated_at: raw.updated_at,
         closed_at: raw.closed_at,
         started_at: raw.started_at,
+        // Export may have supplied the bodies omitted by list.
+        comments_incomplete: (raw.comments_omitted == Some(true) && raw.comments.is_none())
+            || collection_incomplete(raw.comments.as_deref(), raw.comment_count),
+        dependents_incomplete: collection_incomplete(raw.dependents.as_deref(), raw.dependent_count),
         comments: raw.comments.unwrap_or_default().into_iter().map(|c| {
             Comment {
                 id: match c.id {
@@ -1318,6 +1335,15 @@ fn supports_list_all_flag() -> bool {
         Some((CliClient::Bd, major, minor, _)) => major > 0 || minor >= 55,
         Some((CliClient::Br, _, _, _)) => true, // br always supports --all
         _ => false,
+    }
+}
+
+/// Only request full collections on the verified bd show path, never for list or br.
+fn show_detail_flags(info: Option<(CliClient, u32, u32, u32)>) -> &'static [&'static str] {
+    match info {
+        Some((CliClient::Bd, major, minor, patch)) if (major, minor, patch) >= (1, 3, 4) =>
+            &["--include-comments", "--include-dependents"],
+        _ => &[],
     }
 }
 
@@ -3044,7 +3070,9 @@ async fn bd_show(id: String, options: CwdOptions) -> Result<Option<Issue>, Strin
     // Sync database before reading to ensure data is up-to-date
     sync_bd_database(options.cwd.as_deref());
 
-    let output = match execute_bd("show", std::slice::from_ref(&id), options.cwd.as_deref()) {
+    let mut args = vec![id.clone()];
+    args.extend(show_detail_flags(get_cli_client_info()).iter().map(|s| s.to_string()));
+    let output = match execute_bd("show", &args, options.cwd.as_deref()) {
         Ok(output) => output,
         Err(e) => {
             // Handle "not found" errors gracefully (future bd versions may use non-zero exit)
@@ -5535,6 +5563,74 @@ exec "$BD_TEST_BINARY" "$@"
     }
 
     #[test]
+    fn show_details_distinguishes_omitted_collections_from_empty() {
+        for client in [
+            None, Some((CliClient::Br, 1, 4, 0)),
+            Some((CliClient::Bd, 0, 60, 0)), Some((CliClient::Bd, 1, 2, 0)),
+        ] {
+            assert!(show_detail_flags(client).is_empty());
+        }
+        let mut raw = make_raw_issue("lab-1", "open", "task", 2, None);
+        let unknown = transform_issue(raw.clone());
+        assert!(unknown.comments_incomplete && unknown.dependents_incomplete);
+        raw.comment_count = Some(0);
+        raw.dependent_count = Some(0);
+        let empty = transform_issue(raw.clone());
+        assert!(!empty.comments_incomplete && !empty.dependents_incomplete);
+        raw.comment_count = Some(1);
+        raw.dependent_count = Some(1);
+        let partial = transform_issue(raw.clone());
+        assert!(partial.comments_incomplete && partial.dependents_incomplete);
+        raw.comment_count = None;
+        raw.comments_omitted = Some(true);
+        assert!(transform_issue(raw).comments_incomplete);
+    }
+
+    #[test]
+    #[ignore = "run separately with isolated HOME and absolute BD_TEST_BINARY (bd 1.3.4 or 1.4.0)"]
+    fn bd_show_loads_comments_and_both_sides_of_blocks() {
+        for key in ["BEADS_DB", "BEADS_DIR", "BEADS_PATH"] {
+            assert!(env::var_os(key).is_none(), "unset {key} before running this test");
+        }
+        let binary = env::var("BD_TEST_BINARY").unwrap();
+        tauri::async_runtime::block_on(set_cli_binary_path(binary.clone())).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let bd = |args: &[&str]| {
+            let out = Command::new(&binary).current_dir(tmp.path()).args(args).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        bd(&["init", "-p", "lab", "--skip-hooks", "--skip-agents"]);
+        let parent = bd(&["create", "Parent", "-t", "epic", "--silent"]);
+        let id = bd(&["create", "Main", "--parent", &parent, "--silent"]);
+        let child = bd(&["create", "Child", "--parent", &id, "--silent"]);
+        let up = bd(&["create", "Up", "--silent"]);
+        let down = bd(&["create", "Down", "--silent"]);
+        bd(&["dep", "add", &id, &up]);
+        bd(&["dep", "add", &down, &id]);
+        let cwd = || CwdOptions { cwd: Some(tmp.path().display().to_string()) };
+        tauri::async_runtime::block_on(async {
+            bd_comments_add(id.clone(), "Probe".into(), cwd()).await.unwrap();
+            let partial = parse_shown_issue(&bd(&["show", &id, "--json"])).unwrap().unwrap();
+            assert!(partial.comments_incomplete && partial.dependents_incomplete);
+            for _ in 0..2 {
+                let issue = bd_show(id.clone(), cwd()).await.unwrap().unwrap();
+                assert!(!issue.comments_incomplete && !issue.dependents_incomplete);
+                assert_eq!(issue.comment_count, Some(1));
+                assert_eq!(issue.comments.len(), 1);
+                assert_eq!(issue.comments[0].content, "Probe");
+                assert_eq!(issue.blocked_by.unwrap(), [up.clone()]);
+                assert_eq!(issue.blocks.unwrap(), [down.clone()]);
+                assert_eq!(issue.parent.unwrap().id, parent);
+                let children = issue.children.unwrap();
+                assert_eq!(children.len(), 1);
+                assert_eq!(children[0].id, child);
+                bd_poll_data(cwd().cwd).await.unwrap();
+            }
+        });
+    }
+
+    #[test]
     fn notes_clear_is_versioned_and_replacement_never_forced() {
         let old = Some((CliClient::Bd, 1, 3, 4));
         let new = Some((CliClient::Bd, 1, 4, 0));
@@ -5866,6 +5962,7 @@ exit 1
             blocked_by: None,
             blocks: None,
             comments: None,
+            comments_omitted: None,
             external_ref: None,
             estimate: None,
             design: None,
@@ -5980,6 +6077,7 @@ exit 1
             blocked_by: None,
             blocks: None,
             comments: None,
+            comments_omitted: None,
             external_ref: None,
             estimate: None,
             design: None,

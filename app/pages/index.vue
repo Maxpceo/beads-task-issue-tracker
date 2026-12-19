@@ -681,26 +681,15 @@ let paletteSwitchGen = 0
 
 const onPaletteSelect = async ({ id, path }: { id: string; path: string }) => {
   closePalette()
-  if (path === beadsPath.value) {
-    const found = issues.value.find(i => i.id === id)
-    if (found) {
-      selectIssue(found)
-      isRightSidebarOpen.value = true
-    } else {
-      notifyWarning(t('commandPalette.issueNotFound', { id }))
-    }
-    return
-  }
   const gen = ++paletteSwitchGen
-  // Переключить проект: PathSelector обновит beadsPath через setPath
-  const { setPath } = useBeadsPath()
-  setPath(path)
-  await handlePathChange()
-  if (gen !== paletteSwitchGen) return
+  if (path !== beadsPath.value) {
+    setPath(path)
+    await handlePathChange()
+    if (gen !== paletteSwitchGen) return
+  }
   const found = issues.value.find(i => i.id === id)
   if (found) {
-    selectIssue(found)
-    isRightSidebarOpen.value = true
+    await handleSelectIssue(found)
   } else {
     notifyWarning(t('commandPalette.issueNotFound', { id }))
   }
@@ -826,10 +815,9 @@ const handleSaveIssue = async (payload: UpdateIssuePayload) => {
 
 const handleAddComment = async (content: string) => {
   if (!selectedIssue.value) return
-  try {
-    await addComment(selectedIssue.value.id, content)
+  if (await addComment(selectedIssue.value.id, content)) {
     notifySuccess(t('page.notifications.commentAdded'))
-  } catch {
+  } else {
     notifyError(t('page.notifications.commentFailed'))
   }
 }
@@ -1293,6 +1281,7 @@ watch(
                 <CommentSection
                   class="mt-3"
                   :comments="selectedIssue.comments || []"
+                  :incomplete="selectedIssue.commentsIncomplete"
                   :readonly="selectedIssue.status === 'closed'"
                   @add-comment="handleAddComment"
                 />
@@ -1470,6 +1459,7 @@ watch(
               <CommentSection
                 class="mt-3"
                 :comments="selectedIssue.comments || []"
+                :incomplete="selectedIssue.commentsIncomplete"
                 :readonly="selectedIssue.status === 'closed'"
                 @add-comment="handleAddComment"
               />
