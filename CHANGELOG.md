@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Projects with `.beads/redirect` open through bd without a migration prompt or a sync of the redirected database.
 - Deleting an issue no longer removes attachments of other issues missing from the bd list.
 - Dolt schema refusals now show both versions and the need for an external backup. Legacy migration no longer deletes data or retries via `init` and `import`.
 - Issues retain their original bd type instead of appearing as `task`. The editor and both filters now offer the active project’s core, system, and custom types.

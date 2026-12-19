@@ -1749,6 +1749,11 @@ fn ensure_refs_migrated_v3(beads_dir: &std::path::Path, working_dir: &str) {
     log_info!("[sync] Migration v3 complete (refs cleaned + folders renamed)");
 }
 
+/// bd resolves redirected reads; local files do not establish the target storage type.
+fn has_redirect(dir: &std::path::Path) -> bool {
+    dir.join("redirect").is_file()
+}
+
 /// Sync the beads database before read operations to ensure data is up-to-date
 /// Uses bidirectional sync to preserve local changes while getting remote updates
 /// Has a cooldown to avoid redundant syncs within the same poll cycle
@@ -1762,10 +1767,9 @@ fn sync_bd_database(cwd: Option<&str>) {
                 .unwrap_or_else(|_| ".".to_string())
         });
 
-    // Dolt backend handles its own sync via git — skip bd sync
     let beads_dir = std::path::Path::new(&working_dir).join(".beads");
-    if project_uses_dolt(&beads_dir) {
-        log_info!("[sync] Skipping — Dolt backend handles sync via git");
+    if has_redirect(&beads_dir) || project_uses_dolt(&beads_dir) {
+        log_info!("[sync] Skipping Dolt or redirected project");
         return;
     }
 
@@ -1831,10 +1835,12 @@ async fn bd_sync(cwd: Option<String>) -> Result<(), String> {
                 .unwrap_or_else(|_| ".".to_string())
         });
 
-    // Dolt backend handles its own sync via git — skip bd sync
     let beads_dir = std::path::Path::new(&working_dir).join(".beads");
+    if has_redirect(&beads_dir) {
+        return Err("SYNC_REDIRECT_UNAVAILABLE".into());
+    }
     if project_uses_dolt(&beads_dir) {
-        log_info!("[bd_sync] Skipping — Dolt backend handles sync via git");
+        log_info!("[bd_sync] Skipping Dolt project");
         return Ok(());
     }
 
@@ -2101,7 +2107,7 @@ async fn bd_check_needs_migration(cwd: Option<String>) -> Result<MigrationStatus
     let root = migration_path(cwd)?;
     let dir = root.join(".beads");
     if !matches!(get_cli_client_info(), Some((CliClient::Bd, major, minor, _)) if major > 0 || minor >= 50)
-        || project_uses_dolt(&dir) {
+        || has_redirect(&dir) || project_uses_dolt(&dir) {
         return Ok(MigrationStatus { needs_migration: false, reason: "No conversion needed".into() });
     }
     migrate_legacy(&root, &get_cli_binary(), false)?;
@@ -4469,7 +4475,7 @@ async fn check_refs_migration(cwd: Option<String>) -> Result<RefsMigrationStatus
         });
 
     let beads_dir = PathBuf::from(&working_dir).join(".beads");
-    if !beads_dir.exists() {
+    if !beads_dir.exists() || has_redirect(&beads_dir) {
         return Ok(RefsMigrationStatus { needs_migration: false, ref_count: 0, just_migrated: false });
     }
 
@@ -4554,6 +4560,9 @@ async fn migrate_attachment_refs(cwd: Option<String>) -> Result<MigrateRefsResul
         });
 
     let beads_dir = PathBuf::from(&working_dir).join(".beads");
+    if has_redirect(&beads_dir) {
+        return Err("Cannot migrate attachment references in a redirected project".into());
+    }
     ensure_refs_migrated_v3(&beads_dir, &working_dir);
     Ok(MigrateRefsResult { success: true, refs_updated: 0 })
 }
@@ -5399,6 +5408,57 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "run separately with isolated HOME and absolute BD_TEST_BINARY (bd 1.3.4 or 1.4.0)"]
+    fn redirect_opens_without_migration() {
+        use std::os::unix::fs::PermissionsExt;
+
+        for key in ["BEADS_DB", "BEADS_DIR", "BEADS_PATH"] {
+            assert!(env::var_os(key).is_none(), "unset {key} before running this test");
+        }
+        let binary = env::var("BD_TEST_BINARY").unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        for args in [
+            &["init", "-p", "redir", "--skip-hooks", "--skip-agents"][..],
+            &["create", "redirected issue", "--silent"],
+        ] {
+            let out = Command::new(&binary).current_dir(target.path()).args(args).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        }
+        let dir = project.path().join(".beads");
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("redirect"), format!("{}/.beads\n", target.path().display())).unwrap();
+        // Record forbidden calls even when the automatic sync ignores a CLI failure.
+        let cli = project.path().join("bd");
+        fs::write(&cli, r#"#!/bin/sh
+case "$1" in
+    sync|migrate|init|doctor) echo "$*" >> "$0.calls"; exit 1 ;;
+esac
+exec "$BD_TEST_BINARY" "$@"
+"#).unwrap();
+        fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+        *CLI_BINARY.lock().unwrap() = cli.display().to_string();
+        reset_bd_version_cache();
+        let cwd = Some(project.path().display().to_string());
+        tauri::async_runtime::block_on(async {
+            assert!(!bd_check_needs_migration(cwd.clone()).await.unwrap().needs_migration);
+            let data = bd_poll_data(cwd.clone()).await.unwrap();
+            assert!(data.open_issues.iter().any(|issue| issue.title == "redirected issue"));
+            assert_eq!(bd_sync(cwd.clone()).await.unwrap_err(), "SYNC_REDIRECT_UNAVAILABLE");
+            assert!(!check_refs_migration(cwd.clone()).await.unwrap().needs_migration);
+            assert!(!dir.join(".migrated-attachments").exists());
+            let stale = r#"{"id":"old-1","external_ref":"att:old"}"#;
+            fs::write(dir.join("issues.jsonl"), stale).unwrap();
+            assert!(!check_refs_migration(cwd.clone()).await.unwrap().needs_migration);
+            assert!(migrate_attachment_refs(cwd.clone()).await.is_err());
+            assert_eq!(fs::read_to_string(dir.join("issues.jsonl")).unwrap(), stale);
+            assert!(bd_migrate_to_dolt(cwd).await.unwrap_err().contains("Cannot confirm legacy"));
+        });
+        assert!(!cli.with_extension("calls").exists());
+    }
 
     #[test]
     #[ignore = "run separately with isolated HOME and absolute BD_TEST_BINARY (bd 1.3.4 or 1.4.0)"]

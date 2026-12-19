@@ -1563,10 +1563,15 @@ watch(
       @confirm="closeSyncErrorDialog"
     >
       <template #description>
-        <p class="text-sm text-muted-foreground mb-2">
-          {{ t('page.syncErrorDescription') }}
+        <p v-if="lastSyncError === 'SYNC_REDIRECT_UNAVAILABLE'" class="text-sm text-muted-foreground">
+          {{ $t('page.syncRedirectUnavailable') }}
         </p>
-        <pre class="text-sm text-destructive bg-muted p-3 rounded-md overflow-x-auto whitespace-pre-wrap break-words">{{ lastSyncError }}</pre>
+        <template v-else>
+          <p class="text-sm text-muted-foreground mb-2">
+            {{ t('page.syncErrorDescription') }}
+          </p>
+          <pre class="text-sm text-destructive bg-muted p-3 rounded-md overflow-x-auto whitespace-pre-wrap break-words">{{ lastSyncError }}</pre>
+        </template>
       </template>
     </ConfirmDialog>
 

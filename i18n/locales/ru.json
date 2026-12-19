@@ -63,6 +63,7 @@
     },
     "syncErrorTitle": "Ошибка синхронизации",
     "syncErrorDescription": "Синхронизация завершилась со следующей ошибкой:",
+    "syncRedirectUnavailable": "Синхронизация недоступна для проектов с .beads/redirect. Команда не запускалась.",
     "dialogs": {
       "repair": {
         "title": "Требуется восстановление базы",

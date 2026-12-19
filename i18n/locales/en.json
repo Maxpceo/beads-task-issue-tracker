@@ -63,6 +63,7 @@
     },
     "syncErrorTitle": "Sync Error",
     "syncErrorDescription": "The sync operation failed with the following error:",
+    "syncRedirectUnavailable": "Sync is unavailable for projects with .beads/redirect. The command was not run.",
     "dialogs": {
       "repair": {
         "title": "Database Repair Required",
