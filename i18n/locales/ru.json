@@ -533,6 +533,7 @@
       "story": "Story",
       "milestone": "Milestone"
     },
+    "statusLoadFailed": "Не удалось загрузить статусы проекта. Доступны только встроенные варианты.",
     "statusLabels": {
       "open": "Open",
       "in_progress": "In Progress",

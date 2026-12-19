@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { isSystemIssueType, type Issue, type IssueStatus, type UpdateIssuePayload } from '~/types/issue'
-import { isIssueBlocked, isStatusSetEqual, resolveKpiFilter, type KpiFilter, type KpiStatusSets } from '~/utils/issue-helpers'
+import type { Issue, UpdateIssuePayload } from '~/types/issue'
+import { resolveKpiFilter, type KpiFilter, type KpiStatusSets } from '~/utils/issue-helpers'
 import { REVIEW_CHAIN_STATUSES, computeActiveStatuses, computeInProgressKpiStatuses, computeFrozenKpiStatuses, computeDoneStatuses } from '~/utils/workflow-statuses'
 import { logFrontend } from '~/utils/bd-api'
 import { useProjectProfile } from '~/composables/useProjectProfile'
@@ -96,7 +96,7 @@ const {
   clearIssues,
   newlyAddedIds,
 } = useIssues()
-const { stats, readyIssues, fetchStats, updateFromPollData, clearStats } = useDashboard()
+const { stats, readyIssues, inProgressIssues, blockedIssues, fetchStats, updateFromPollData, clearStats } = useDashboard(issues)
 const { check: checkForUpdates, startPeriodicCheck, stopPeriodicCheck } = useUpdateChecker()
 const { showDebugPanel, showSettingsDialog } = useAppMenu()
 const { needsRepair, affectedProject, isRepairing, repairError, repairProgress, repair: repairDatabase, repairAll, dismiss: dismissRepair } = useRepairDatabase()
@@ -169,7 +169,7 @@ const openFolderPicker = () => {
 const handleOnboardingFolderSelect = async (path: string) => {
   setPath(path)
   await fetchIssues()
-  fetchStats(issues.value)
+  fetchStats()
 }
 
 // Edit context for header
@@ -249,7 +249,7 @@ const pollForChanges = async () => {
 
     // Update dashboard from pre-fetched data (no extra API call)
     if (readyData) {
-      updateFromPollData(issues.value, readyData)
+      updateFromPollData(readyData)
       logFrontend('debug', `[poll] applied, issuesCount=${issues.value.length}`).catch(() => {})
     }
 
@@ -367,7 +367,7 @@ onMounted(async () => {
         const snapshot = await warmUpFromCache(beadsPath.value)
         if (snapshot) {
           const cachedReady = applyWarmUpSnapshot(snapshot)
-          updateFromPollData(issues.value, cachedReady)
+          updateFromPollData(cachedReady)
           warmedFromCache = true
         }
       } catch (e) {
@@ -381,10 +381,10 @@ onMounted(async () => {
       try {
         const readyData = await fetchPollData()
         if (readyData) {
-          updateFromPollData(issues.value, readyData)
+          updateFromPollData(readyData)
           await checkRefsAfterRead()
         } else {
-          await fetchStats(issues.value)
+          await fetchStats()
         }
         const perfFirstDataReady = performance.now()
         logFrontend('info', `[perf:app_boot] warmup=${perfWarmup.toFixed(0)}ms warmedFromCache=${warmedFromCache} mount→trigger=${(perfFirstPollTrigger - perfAppBootStart).toFixed(0)}ms trigger→data=${(perfFirstDataReady - perfFirstPollTrigger).toFixed(0)}ms total=${(perfFirstDataReady - perfAppBootStart).toFixed(0)}ms`).catch(() => {})
@@ -468,7 +468,7 @@ const handleRepair = async () => {
     notifySuccess(t('page.notifications.dbRepaired'), t('page.notifications.dbRepairedDesc'))
     // Reload data after repair
     await fetchIssues()
-    await fetchStats(issues.value)
+    await fetchStats()
   }
 }
 
@@ -480,7 +480,7 @@ const handleRepairAll = async () => {
     notifySuccess(t('page.notifications.allDbsRepaired'), t('page.notifications.allDbsRepairedDesc', { count: results.success }))
     // Reload data after repair
     await fetchIssues()
-    await fetchStats(issues.value)
+    await fetchStats()
   } else {
     notifyError(t('page.notifications.reposFailed'), t('page.notifications.reposFailedDesc', { success: results.success, failed: results.failed }))
   }
@@ -503,7 +503,7 @@ const handleMigrateToDolt = async () => {
 
     // Reload data after migration
     await fetchIssues()
-    await fetchStats(issues.value)
+    await fetchStats()
   }
 }
 
@@ -513,7 +513,7 @@ const handleMigrateRefs = async () => {
     notifySuccess(t('page.notifications.attachmentsUpdated'), t('page.notifications.attachmentsUpdatedDesc'))
     // Reload data after migration
     await fetchIssues()
-    await fetchStats(issues.value)
+    await fetchStats()
   }
 }
 
@@ -577,7 +577,7 @@ const handlePathChange = async () => {
       }
       if (snapshot) {
         const cachedReady = applyWarmUpSnapshot(snapshot)
-        updateFromPollData(issues.value, cachedReady)
+        updateFromPollData(cachedReady)
         warmedFromCache = true
         isLoading.value = false
       }
@@ -629,11 +629,11 @@ const handlePathChange = async () => {
 
         const tFetchStats = performance.now()
         if (readyData) {
-          updateFromPollData(issues.value, readyData)
+          updateFromPollData(readyData)
           await checkRefsAfterRead()
         } else {
           // Poll failed — fall back to stats computation without ready data
-          await fetchStats(issues.value)
+          await fetchStats()
         }
         perfFetchStats = performance.now() - tFetchStats
       } else {
@@ -807,7 +807,7 @@ const handleSaveIssue = async (payload: UpdateIssuePayload) => {
     }
     isEditMode.value = false
     isCreatingNew.value = false
-    await fetchStats(issues.value)
+    await fetchStats()
   } catch {
     notifyError(t('page.notifications.saveFailed'))
   }
@@ -917,16 +917,6 @@ const availableEpics = computed(() => {
   return issues.value
     .filter(issue => issue.type === 'epic' && issue.status !== 'closed')
     .map(issue => ({ id: issue.id, title: issue.title }))
-})
-
-// In-progress issues for dashboard sidebar
-const inProgressIssues = computed(() => {
-  return issues.value.filter(issue => issue.status === 'in_progress' && !isSystemIssueType(issue.type))
-})
-
-// Blocked issues for dashboard sidebar (explicit blocked status + dependency-blocked)
-const blockedIssues = computed(() => {
-  return issues.value.filter(issue => !isSystemIssueType(issue.type) && isIssueBlocked(issue))
 })
 
 // Pinned issues

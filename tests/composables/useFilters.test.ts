@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { ref, computed } from 'vue'
+import { ref } from 'vue'
+import { computeInProgressKpiStatuses } from '~/utils/workflow-statuses'
 import { hashPath } from '~/utils/hash'
 import type { StatusMeta } from '~/composables/useStatuses'
 
@@ -30,7 +31,7 @@ vi.mock('~/composables/useStatuses', () => {
   const mockStatuses = ref([...MOCK_STATUSES])
   return {
     useStatuses: () => ({
-      statuses: computed(() => mockStatuses.value),
+      statuses: mockStatuses,
       getMeta: (name: string) => mockStatuses.value.find(s => s.name === name),
       refresh: async () => {},
     }),
@@ -192,6 +193,24 @@ describe('useFilters (integration)', () => {
     await flushPromises()
     expect(filters.value.status).toEqual(WORKFLOW_STATUSES)
     expect(isOnlyActive.value).toBe(false)
+  })
+
+  it('updates an In Progress selection made before the project statuses arrive', async () => {
+    const { useFilters } = await importFresh()
+    const { statuses } = (await import('~/composables/useStatuses')).useStatuses()
+    statuses.value = MOCK_STATUSES.filter(s => s.isBuiltIn)
+    const { filters, setStatusFilter } = useFilters()
+    setStatusFilter(computeInProgressKpiStatuses(statuses.value))
+    expect(filters.value.status).toEqual(['in_progress', 'hooked'])
+
+    statuses.value = [
+      ...MOCK_STATUSES,
+      { name: 'review', label: 'REVIEW', category: 'wip', isBuiltIn: false },
+      { name: 'acceptance', label: 'ACCEPTANCE', category: 'wip', isBuiltIn: false },
+    ]
+    await flushPromises()
+    expect(filters.value.status).toEqual(['in_progress', 'hooked', 'review', 'acceptance'])
+    statuses.value = [...MOCK_STATUSES]
   })
 
   it('isOnlyActive: false когда status-set отличается от wipStatuses', async () => {

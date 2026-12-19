@@ -51,6 +51,18 @@ describe('useExclusionFilters (integration)', () => {
     localStorage.setItem('beads:path', JSON.stringify(PROJECT_A))
   })
 
+  it('keeps project statuses across remounts and reloads without leaking to another project', async () => {
+    const first = await importFresh()
+    first.useExclusionFilters().toggleStatus('acceptance')
+    await flushPromises()
+    expect(first.useExclusionFilters().exclusions.value.status).toEqual(['acceptance'])
+    const second = await importFresh()
+    const { exclusions } = second.useExclusionFilters()
+    expect(exclusions.value.status).toEqual(['acceptance'])
+    second.useBeadsPath().setPath(PROJECT_B)
+    expect(exclusions.value.status).toEqual([])
+  })
+
   it('fresh install: module load triggers migration — gt:slot in memory, per-project flag set', async () => {
     const { useExclusionFilters } = await importFresh()
     await flushPromises()

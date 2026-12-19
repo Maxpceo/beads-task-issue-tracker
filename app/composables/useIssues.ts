@@ -183,7 +183,7 @@ function isProjectSwitchByOverlap(
 
 export function useIssues() {
   const { t } = useI18n()
-  const { filters } = useFilters()
+  const { filters, workflowStatuses } = useFilters()
   const { beadsPath } = useBeadsPath()
   const { checkError: checkRepairError } = useRepairDatabase()
   const { checkError: checkMigrateError } = useMigrateToDolt()
@@ -485,7 +485,7 @@ export function useIssues() {
   }
 
   const filteredIssues = computed(() =>
-    filterIssuesPure(issues.value, filters.value, exclusions.value)
+    filterIssuesPure(issues.value, filters.value, exclusions.value, workflowStatuses.value)
   )
 
   // Computed for sorted issues (default: updatedAt DESC, null = no sort)

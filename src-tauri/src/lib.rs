@@ -568,6 +568,7 @@ pub struct BdStatus {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct BdStatusesResponse {
     pub built_in_statuses: Vec<BdStatus>,
+    #[serde(default)]
     pub custom_statuses: Vec<BdStatus>,
 }
 
@@ -5806,6 +5807,23 @@ exec "$BD_TEST_BINARY" "$@"
             }
         }
         assert!(parse_shown_issue("[]").unwrap().is_none());
+    }
+
+    #[test]
+    fn bd_statuses_allows_only_the_custom_list_to_be_omitted() {
+        let mut value = serde_json::json!({
+            "built_in_statuses": [{"name": "open", "category": "active"}],
+        });
+        let plain: BdStatusesResponse = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(plain.built_in_statuses[0].name, "open");
+        assert!(plain.custom_statuses.is_empty());
+
+        value["custom_statuses"] = serde_json::json!([{"name": "review", "category": "wip"}]);
+        let project: BdStatusesResponse = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(project.custom_statuses[0].category, "wip");
+        value["custom_statuses"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<BdStatusesResponse>(value).is_err());
+        assert!(serde_json::from_str::<BdStatusesResponse>(r#"{"custom_statuses":[]}"#).is_err());
     }
 
     #[test]

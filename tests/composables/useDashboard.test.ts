@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref } from 'vue'
 import type { Issue } from '~/types/issue'
+import type { StatusMeta } from '~/composables/useStatuses'
+import type { ExclusionFilters } from '~/composables/useExclusionFilters'
+import { computeInProgressKpiStatuses, computeWorkflowStatuses } from '~/utils/workflow-statuses'
 import { makeDeferred } from '../helpers/deferred'
 
 // Reactive beadsPath — allows mutating mid-promise to simulate project switch
@@ -15,40 +18,15 @@ vi.mock('~/utils/bd-api', () => ({
   logFrontend: vi.fn().mockReturnValue(Promise.resolve()),
 }))
 
-vi.mock('~/utils/issue-helpers', () => ({
-  computeStatsFromIssues: vi.fn().mockReturnValue({
-    open: 0, closed: 0, inProgress: 0, ready: 0, total: 0,
-    byPriority: {}, byType: {}, byAssignee: {},
-  }),
-}))
+vi.mock('~/utils/issue-helpers', { spy: true })
 
-vi.mock('~/composables/useStatuses', () => ({
-  useStatuses: () => ({
-    statuses: { value: [] },
-    getMeta: vi.fn().mockReturnValue(null),
-  }),
-}))
-
-vi.mock('~/composables/useExclusionFilters', () => ({
-  useExclusionFilters: () => ({ exclusions: { value: { labels: [] } } }),
-}))
-
-// Nuxt auto-imports stubs — Vue primitives and composables
-import { ref as vueRef, computed as vueComputed, watch as vueWatch } from 'vue'
-;(globalThis as Record<string, unknown>).ref ??= vueRef
-;(globalThis as Record<string, unknown>).computed ??= vueComputed
-;(globalThis as Record<string, unknown>).watch ??= vueWatch
-;(globalThis as Record<string, unknown>).useStatuses ??= () => ({
-  statuses: { value: [] },
-  getMeta: vi.fn().mockReturnValue(null),
-})
-;(globalThis as Record<string, unknown>).useExclusionFilters ??= () => ({
-  exclusions: { value: { labels: [] } },
-})
-;(globalThis as Record<string, unknown>).useBeadsPath = () => ({ beadsPath: beadsPathRef, hasStoredPath: vueRef(true) })
+const statuses = ref<StatusMeta[]>([])
+const exclusions = ref<ExclusionFilters>({ status: [], priority: [], type: [], labels: [], assignee: [] })
+vi.mock('~/composables/useStatuses', () => ({ useStatuses: () => ({ statuses }) }))
+vi.mock('~/composables/useExclusionFilters', () => ({ useExclusionFilters: () => ({ exclusions }) }))
 
 import { bdReady, logFrontend } from '~/utils/bd-api'
-import { computeStatsFromIssues } from '~/utils/issue-helpers'
+import { computeStatsFromIssues, filterIssues } from '~/utils/issue-helpers'
 
 const { useDashboard } = await import('~/composables/useDashboard')
 
@@ -67,23 +45,71 @@ function makeIssue(id: string): Issue {
   }
 }
 
-describe('fetchStats — stale-path guard', () => {
+describe('useDashboard', () => {
   beforeEach(() => {
     beadsPathRef.value = '/proj/A'
+    statuses.value = []
+    exclusions.value = { status: [], priority: [], type: [], labels: [], assignee: [] }
     vi.mocked(bdReady).mockReset()
     vi.mocked(logFrontend).mockClear()
     vi.mocked(computeStatsFromIssues).mockClear()
   })
 
+  it('uses the late project catalog for KPI counts, the sidebar and the filtered list without another poll', () => {
+    const rows = ['review', 'acceptance', 'inreview', 'archived'].map(status => ({ ...makeIssue(status), status }))
+    rows.push({ ...makeIssue('blocked'), status: 'review', blockedBy: ['other'] })
+    rows.push({ ...makeIssue('hidden'), status: 'review', labels: ['gt:slot'] })
+    exclusions.value.labels = ['gt:slot']
+    const { updateFromPollData, stats, inProgressIssues, blockedIssues } = useDashboard(ref(rows))
+    updateFromPollData([])
+    expect(stats.value?.inProgress).toBe(0)
+    statuses.value = ['review', 'acceptance', 'inreview', 'blocked', 'archived'].map(name => ({
+      name, category: name === 'archived' ? 'done' : 'wip', label: name, isBuiltIn: name === 'blocked',
+    }))
+    const filters = { status: computeInProgressKpiStatuses(statuses.value), priority: [], type: [], assignee: [], labels: [], search: '' }
+    expect(stats.value).toMatchObject({ inProgress: 2, inReview: 1, blocked: 1, workflow: 4, closed: 1 })
+    expect(inProgressIssues.value.map(i => i.id)).toEqual(['review', 'acceptance'])
+    expect(blockedIssues.value.map(i => i.id)).toEqual(['blocked'])
+    expect(filterIssues(rows, filters, exclusions.value)).toEqual(inProgressIssues.value)
+    expect(filterIssues(rows, { ...filters, status: [] }, exclusions.value, computeWorkflowStatuses(statuses.value))).toHaveLength(4)
+
+    exclusions.value.status.push('acceptance')
+    expect(stats.value?.inProgress).toBe(1)
+    expect(filterIssues(rows, filters, exclusions.value)).toEqual(inProgressIssues.value)
+    expect(inProgressIssues.value.map(i => i.id)).toEqual(['review'])
+    beadsPathRef.value = '/proj/B'
+    expect(stats.value).toBeNull()
+    expect(inProgressIssues.value).toEqual([])
+  })
+
+  it('drops closed rows from the sidebar and counts when a dialog replaces the issue list', () => {
+    statuses.value = [
+      { name: 'review', label: 'REVIEW', category: 'wip', isBuiltIn: false },
+      { name: 'closed', label: 'CLOSED', category: 'done', isBuiltIn: true },
+    ]
+    const issues = ref([
+      { ...makeIssue('working'), status: 'review' },
+      { ...makeIssue('blocked'), status: 'blocked' },
+    ])
+    const { updateFromPollData, stats, inProgressIssues, blockedIssues } = useDashboard(issues)
+    updateFromPollData([])
+    expect(inProgressIssues.value).toHaveLength(1)
+    expect(blockedIssues.value).toHaveLength(1)
+    issues.value = issues.value.map(issue => ({ ...issue, status: 'closed' }))
+    expect(inProgressIssues.value).toEqual([])
+    expect(blockedIssues.value).toEqual([])
+    expect(stats.value).toMatchObject({ inProgress: 0, blocked: 0, closed: 2 })
+  })
+
   it('removes system records from both Ready sources without recomputing eligibility', async () => {
-    const { fetchStats, updateFromPollData, readyIssues, stats } = useDashboard()
     const task = makeIssue('ordinary')
     const event = { ...makeIssue('system'), type: 'event' }
     const rows = [task, event]
-    await fetchStats(rows, Promise.resolve(rows))
+    const { fetchStats, updateFromPollData, readyIssues, stats } = useDashboard(ref(rows))
+    await fetchStats(Promise.resolve(rows))
     expect(readyIssues.value).toEqual([task])
     expect(stats.value?.ready).toBe(1)
-    updateFromPollData(rows, [event])
+    updateFromPollData([event])
     expect(readyIssues.value).toEqual([])
     expect(stats.value?.ready).toBe(0)
   })
@@ -93,9 +119,9 @@ describe('fetchStats — stale-path guard', () => {
     const { promise: ipcPromise, resolve: resolveReady } = makeDeferred<Issue[]>()
     vi.mocked(bdReady).mockReturnValue(ipcPromise)
 
-    const { fetchStats, readyIssues } = useDashboard()
+    const { fetchStats, readyIssues } = useDashboard(ref([makeIssue('a-1')]))
 
-    const promise = fetchStats([makeIssue('a-1')])
+    const promise = fetchStats()
 
     // Simulate project switch while bdReady is in-flight
     beadsPathRef.value = '/proj/B'
@@ -116,8 +142,8 @@ describe('fetchStats — stale-path guard', () => {
     const readyData = [makeIssue('a-ready-1')]
     vi.mocked(bdReady).mockResolvedValue(readyData)
 
-    const { fetchStats, readyIssues } = useDashboard()
-    await fetchStats([makeIssue('a-1')])
+    const { fetchStats, readyIssues } = useDashboard(ref([makeIssue('a-1')]))
+    await fetchStats()
 
     expect(readyIssues.value).toEqual(readyData)
   })
@@ -129,8 +155,8 @@ describe('fetchStats — stale-path guard', () => {
       new Promise((_, r) => { rejectReady = r }),
     )
 
-    const { fetchStats, error } = useDashboard()
-    const promise = fetchStats([])
+    const { fetchStats, error } = useDashboard(ref([]))
+    const promise = fetchStats()
 
     beadsPathRef.value = '/proj/B'
     rejectReady(new Error('network error'))
@@ -148,12 +174,13 @@ describe('fetchStats — stale-path guard', () => {
     const { promise: ipcPromise, resolve: resolveReady } = makeDeferred<Issue[]>()
     vi.mocked(bdReady).mockReturnValue(ipcPromise)
 
-    const { fetchStats } = useDashboard()
-    const promise = fetchStats([makeIssue('a-1'), makeIssue('a-2')])
+    const { fetchStats, stats } = useDashboard(ref([makeIssue('a-1'), makeIssue('a-2')]))
+    const promise = fetchStats()
     beadsPathRef.value = '/proj/B'
 
     resolveReady([])
     await promise
+    expect(stats.value).toBeNull()
 
     // computeStatsFromIssues sits AFTER the path-guard. Stale fetch must bail before
     // computing — otherwise it would overwrite the new project's stats.
@@ -169,13 +196,13 @@ describe('fetchStats — stale-path guard', () => {
       .mockReturnValueOnce(promiseDeferredA)
       .mockReturnValueOnce(promiseDeferredB)
 
-    const { fetchStats, isLoading } = useDashboard()
+    const { fetchStats, isLoading } = useDashboard(ref([]))
 
-    const promiseA = fetchStats([])
+    const promiseA = fetchStats()
     expect(isLoading.value).toBe(true)
 
     beadsPathRef.value = '/proj/B'
-    const promiseB = fetchStats([])
+    const promiseB = fetchStats()
     expect(isLoading.value).toBe(true)
 
     // A bails after switch — finally must NOT reset isLoading because B is in-flight

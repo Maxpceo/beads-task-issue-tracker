@@ -3,7 +3,7 @@ import type { FilterState, IssueStatus, IssueType, IssuePriority } from '~/types
 import { useProjectStorage } from '~/composables/useProjectStorage'
 import { useIssueTypes } from '~/composables/useIssueTypes'
 import { useStatuses } from '~/composables/useStatuses'
-import { computeWorkflowStatuses, computeWipStatuses } from '~/utils/workflow-statuses'
+import { computeInProgressKpiStatuses, computeWorkflowStatuses, computeWipStatuses } from '~/utils/workflow-statuses'
 import { isStatusSetEqual } from '~/utils/issue-helpers'
 
 export function useFilters() {
@@ -13,6 +13,7 @@ export function useFilters() {
   const workflowStatuses = computed(() => computeWorkflowStatuses(statuses.value))
   // Derived computed — WIP = только category='wip' (in_progress + review chain)
   const wipStatuses = computed(() => computeWipStatuses(statuses.value))
+  const inProgressStatuses = computed(() => computeInProgressKpiStatuses(statuses.value))
   // Derived computed — все известные статусы
   const allStatuses = computed(() => [...new Set(statuses.value.map(s => s.name as IssueStatus))])
 
@@ -26,23 +27,14 @@ export function useFilters() {
   }
   const filters = useProjectStorage<FilterState>('filters', defaults)
 
-  // Watch workflowStatuses — если filter был «Workflow», переносим на новый список
-  watch(workflowStatuses, (newW, oldW) => {
-    if (!oldW || !isStatusSetEqual(filters.value.status, oldW)) return
-    filters.value.status = [...newW]
-  })
-
-  // Watch allStatuses — если filter был «Total», переносим на новый список
-  watch(allStatuses, (newAll, oldAll) => {
-    if (!oldAll || !isStatusSetEqual(filters.value.status, oldAll)) return
-    filters.value.status = [...newAll]
-  })
-
-  // Watch wipStatuses — если filter был «Only active», переносим на новый список
-  watch(wipStatuses, (newW, oldW) => {
-    if (!oldW || !isStatusSetEqual(filters.value.status, oldW)) return
-    filters.value.status = [...newW]
-  })
+  // A group selected before bd statuses resolves should follow the catalog, unlike a manual subset.
+  for (const group of [workflowStatuses, allStatuses, wipStatuses, inProgressStatuses]) {
+    watch(group, (current, previous) => {
+      if (previous.length && isStatusSetEqual(filters.value.status, previous)) {
+        filters.value.status = [...current]
+      }
+    })
+  }
 
   const toggleStatus = (status: IssueStatus) => {
     const index = filters.value.status.indexOf(status)

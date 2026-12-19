@@ -67,7 +67,7 @@ export function useIssueDialogs() {
   const { issues, filteredIssues, selectedIssue, isUpdating, error: issueError, fetchIssues, fetchIssue, updateIssue, closeIssue, deleteIssue, addDependency, removeDependency, addRelation, removeRelation, selectIssue } = useIssues()
   const { beadsPath } = useBeadsPath()
   const { notify, success: notifySuccess, error: notifyError } = useNotification()
-  const { stats, fetchStats } = useDashboard()
+  const { fetchStats } = useDashboard(issues)
 
   // Computed: available issues for dependency/relation dialogs
   const availableIssuesForDeps = computed(() =>
@@ -138,7 +138,7 @@ export function useIssueDialogs() {
     isClosing.value = true
     try {
       const result = await closeIssue(issueId)
-      await fetchStats(issues.value)
+      await fetchStats()
 
       // br --suggest-next: enrich the close notification with unblocked issues
       let closeDesc = issueTitle
@@ -172,7 +172,7 @@ export function useIssueDialogs() {
     const issueTitle = selectedIssue.value.title
     try {
       await updateIssue(issueId, { status: 'open' })
-      await fetchStats(issues.value)
+      await fetchStats()
       notifySuccess(t('notifications.issue.reopened', { id: issueId }), issueTitle, { issueId })
     } catch {
       notifyError(t('notifications.issue.reopenFailed', { id: issueId }), issueTitle, { issueId })
@@ -306,7 +306,7 @@ export function useIssueDialogs() {
         }
       }
       await fetchIssues()
-      await fetchStats(issues.value)
+      await fetchStats()
     } finally {
       isDeleting.value = false
       isDeleteDialogOpen.value = false
@@ -377,7 +377,7 @@ export function useIssueDialogs() {
       }
 
       await fetchIssues()
-      await fetchStats(issues.value)
+      await fetchStats()
     } finally {
       isDeletingEpic.value = false
       isEpicDeleteDialogOpen.value = false

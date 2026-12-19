@@ -5,6 +5,7 @@ import IssuesToolbar from '~/components/issues/IssuesToolbar.vue'
 import FilterChips from '~/components/issues/FilterChips.vue'
 import IssueTable from '~/components/issues/IssueTable.vue'
 
+const { statusLoadFailed } = useStatuses()
 const searchValue = defineModel<string>('search', { required: true })
 const selectedIds = defineModel<string[]>('selectedIds', { required: true })
 
@@ -83,6 +84,10 @@ const handleSort = (field: string | null, direction: 'asc' | 'desc') => {
       @toggle-assignee="emit('toggle-assignee', $event)"
       @toggle-only-active="emit('toggle-only-active')"
     />
+
+    <p v-if="statusLoadFailed" role="alert" class="text-xs text-destructive">
+      {{ $t('issues.statusLoadFailed') }}
+    </p>
 
     <FilterChips
       :status-filters="filters.status"

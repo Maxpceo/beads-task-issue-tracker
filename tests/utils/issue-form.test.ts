@@ -19,6 +19,14 @@ describe('issue edits', () => {
     expect(changedIssueFields(original, { ...original, type: 'another-type' })).toStrictEqual({ type: 'another-type' })
   })
 
+  it.each(['review', 'acceptance'])('sends %s by name only when edited', (status) => {
+    const original = issueFormValues({ title: 'old', status: 'open' })
+    expect(changedIssueFields(original, { ...original, status })).toStrictEqual({ status })
+    const saved = issueFormValues({ title: 'old', status })
+    expect(saved.status).toBe(status)
+    expect(changedIssueFields(saved, { ...saved, title: 'new' })).toStrictEqual({ title: 'new' })
+  })
+
   it('distinguishes explicit clears from unchanged empty fields', () => {
     const empty = issueFormValues()
     const filled = { ...empty, labels: ['a'], parent: 'p', estimateMinutes: 45, workingNotes: 'one' }

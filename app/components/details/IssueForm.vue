@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { useIssueTypes } from '~/composables/useIssueTypes'
+import { useStatuses } from '~/composables/useStatuses'
 import { nextTick } from 'vue'
 import { ImageIcon } from 'lucide-vue-next'
 import { logFrontend } from '~/utils/bd-api'
 import { changedIssueFields, issueFormValues } from '~/utils/issue-form'
-import type { Issue, IssueStatus, IssuePriority, UpdateIssuePayload } from '~/types/issue'
+import type { Issue, IssuePriority, UpdateIssuePayload } from '~/types/issue'
 import { Button } from '~/components/ui/button'
 import { Input } from '~/components/ui/input'
 import { Textarea } from '~/components/ui/textarea'
@@ -79,16 +80,7 @@ watch(
 )
 
 const { issueTypes, creatableTypes } = useIssueTypes(() => props.isNew ? undefined : props.issue?.type)
-
-const statusOptions = computed<{ value: IssueStatus; label: string }[]>(() => [
-  { value: 'open', label: t('issues.statusLabels.open') },
-  { value: 'in_progress', label: t('issues.statusLabels.in_progress') },
-  { value: 'blocked', label: t('issues.statusLabels.blocked') },
-  { value: 'closed', label: t('issues.statusLabels.closed') },
-  { value: 'deferred', label: t('issues.statusLabels.deferred') },
-  { value: 'pinned', label: t('issues.statusLabels.pinned') },
-  { value: 'hooked', label: t('issues.statusLabels.hooked') },
-])
+const { statuses, getMeta, statusLoadFailed } = useStatuses()
 
 const priorityOptions = computed<{ value: IssuePriority; label: string }[]>(() => [
   { value: 'p0', label: t('issues.priorityLabels.p0') },
@@ -182,17 +174,20 @@ const attachFile = async () => {
         <div class="flex items-center gap-1.5">
           <Label for="status" class="text-[10px] uppercase tracking-wide text-sky-400 whitespace-nowrap">{{ t('details.form.status') }}</Label>
           <Select v-model="form.status" :disabled="isNew">
-            <SelectTrigger class="h-7 text-xs w-32">
+            <SelectTrigger id="status" class="h-7 text-xs w-32" :title="form.status">
               <SelectValue :placeholder="t('details.form.status')" />
             </SelectTrigger>
             <SelectContent>
               <SelectItem
-                v-for="opt in statusOptions"
-                :key="opt.value"
-                :value="opt.value"
+                v-for="status in statuses"
+                :key="status.name"
+                :value="status.name"
                 class="text-xs"
               >
-                {{ opt.label }}
+                {{ status.isBuiltIn ? t(`issues.statusLabels.${status.name}`, status.name) : status.name }}
+              </SelectItem>
+              <SelectItem v-if="form.status && !getMeta(form.status)" :value="form.status" class="text-xs">
+                {{ form.status }}
               </SelectItem>
             </SelectContent>
           </Select>
@@ -239,6 +234,9 @@ const attachFile = async () => {
           </Select>
         </div>
       </div>
+      <p v-if="statusLoadFailed && !isNew" role="alert" class="text-xs text-destructive">
+        {{ $t('issues.statusLoadFailed') }}
+      </p>
 
       <div class="space-y-1">
         <Label for="title" class="text-[10px] uppercase tracking-wide text-sky-400">{{ t('details.form.title') }}</Label>

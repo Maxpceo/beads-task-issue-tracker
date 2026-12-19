@@ -13,6 +13,7 @@ import {
   computeInProgressKpiStatuses,
   computeFrozenKpiStatuses,
   computeDoneStatuses,
+  computeWorkflowStatuses,
 } from '~/utils/workflow-statuses'
 
 /**
@@ -389,13 +390,16 @@ function passesLeafUp(
   return false
 }
 
+type Exclusions = Record<'status' | 'priority' | 'type' | 'labels' | 'assignee', string[]>
+
 /**
  * Filter issues based on inclusion filters, exclusion filters, and search.
  */
 export function filterIssues(
   issues: Issue[],
   filters: { status: string[]; type: string[]; priority: string[]; assignee: string[]; search: string; labels: string[] },
-  exclusions: { status: string[]; priority: string[]; type: string[]; labels: string[]; assignee: string[] },
+  exclusions: Exclusions,
+  workflowStatuses?: IssueStatus[],
 ): Issue[] {
   // Global-search semantics (Jira/Linear): active search bypasses all
   // filters/exclusions so the user can locate issues hidden by the current view.
@@ -420,7 +424,7 @@ export function filterIssues(
     const childrenByEpic = buildChildrenByEpic(result)
     result = result.filter(issue => passesLeafUp(issue, passesStatus, childrenByEpic))
   } else {
-    result = result.filter((issue) => isIssueWorkflow(issue))
+    result = result.filter(issue => workflowStatuses ? workflowStatuses.includes(issue.status) : isIssueWorkflow(issue))
   }
 
   if (filters.type.length > 0) {
@@ -444,7 +448,12 @@ export function filterIssues(
     )
   }
 
-  // Exclusion filters
+  return applyExclusions(result, exclusions)
+}
+
+/** Persistent project exclusions apply to both the list and dashboard, unlike search and inclusion filters. */
+export function applyExclusions(issues: Issue[], exclusions: Exclusions): Issue[] {
+  let result = issues
   if (exclusions.status.length > 0) {
     const excludeBlocked = exclusions.status.includes('blocked')
     result = result.filter((issue) => {
@@ -599,17 +608,7 @@ export function groupIssues(
   return groups
 }
 
-/**
- * Compute dashboard stats from an issues array.
- * "open" counts only true open issues to match the Open KPI filter.
- *
- * @param statuses — optional list of StatusMeta from useStatuses(). When provided,
- * "deferred" counts issues whose status has category='frozen' (excluding 'pinned').
- * When absent, falls back to literal `status === 'deferred'` for backward compatibility.
- *
- * Note: if an issue's status name is not found in the statuses map (stale/renamed status),
- * it is silently dropped from the deferred count — consistent with isIssueWorkflow behaviour.
- */
+/** Count the same status groups as the KPI filters, with literal names for legacy callers. */
 export function computeStatsFromIssues(issues: Issue[], statuses?: StatusMeta[]): DashboardStats {
   const stats: DashboardStats = {
     total: 0,
@@ -634,11 +633,12 @@ export function computeStatsFromIssues(issues: Issue[], statuses?: StatusMeta[])
   const wipKpiSet = useCategoryMode ? new Set(computeInProgressKpiStatuses(statuses!)) : null
   const frozenKpiSet = useCategoryMode ? new Set(computeFrozenKpiStatuses(statuses!)) : null
   const doneSet = useCategoryMode ? new Set(computeDoneStatuses(statuses!)) : null
+  const workflowSet = statuses ? new Set(computeWorkflowStatuses(statuses)) : null
 
   for (const issue of issues) {
     if (isSystemIssueType(issue.type)) continue
     stats.total++
-    if (isIssueWorkflow(issue)) {
+    if (workflowSet ? workflowSet.has(issue.status) : isIssueWorkflow(issue)) {
       stats.workflow++
     }
 

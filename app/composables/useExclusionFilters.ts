@@ -24,8 +24,6 @@ const defaultExclusions: ExclusionFilters = {
   assignee: [],
 }
 
-const validStatuses: IssueStatus[] = ['open', 'in_progress', 'blocked', 'closed', 'deferred', 'pinned', 'hooked']
-
 // v1 — original global flag (single project only). Now retired.
 const SYSTEM_LABELS_MIGRATION_V1_FLAG = 'beads:system-labels-exclusion-migrated'
 // v2 — marker that v1 has been cleaned up.
@@ -66,10 +64,6 @@ if (import.meta.client) {
 
 export function useExclusionFilters() {
   const exclusions = useProjectStorage<ExclusionFilters>('exclusionFilters', defaultExclusions)
-
-  if (import.meta.client) {
-    exclusions.value.status = exclusions.value.status.filter(status => validStatuses.includes(status))
-  }
 
   const toggleStatus = (status: IssueStatus) => {
     const index = exclusions.value.status.indexOf(status)

@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- The editor, filters and dashboard now use the active project’s statuses, including when bd omits the custom status list. Status counts and sidebar lists respect project exclusions.
 - Issue details now show time estimates from bd, and new issues retain the specification ID entered in the form.
 - Issue details now load comments and reverse dependencies on bd 1.3.4+ and distinguish incomplete results from empty lists.
 - Projects with `.beads/redirect` open through bd without a migration prompt or a sync of the redirected database.

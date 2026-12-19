@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useIssueTypes } from '~/composables/useIssueTypes'
+import { useStatuses } from '~/composables/useStatuses'
 import type { IssueStatus, IssueType, IssuePriority } from '~/types/issue'
 import { Check } from 'lucide-vue-next'
 import {
@@ -48,16 +49,7 @@ watchEffect(() => {
   if (exclusions.value.assignee.length > 0) assigneeOpen.value = true
 })
 
-// Status options
-const statusOptions = computed<{ value: IssueStatus; label: string }[]>(() => [
-  { value: 'open', label: t('issues.statusLabels.open') },
-  { value: 'in_progress', label: t('issues.statusLabels.in_progress') },
-  { value: 'blocked', label: t('issues.statusLabels.blocked') },
-  { value: 'closed', label: t('issues.statusLabels.closed') },
-  { value: 'deferred', label: t('issues.statusLabels.deferred') },
-  { value: 'pinned', label: t('issues.statusLabels.pinned') },
-  { value: 'hooked', label: t('issues.statusLabels.hooked') },
-])
+const { statuses } = useStatuses()
 
 // Priority options
 const priorityOptions = computed<{ value: IssuePriority; label: string }[]>(() => [
@@ -198,16 +190,18 @@ const isAssigneeExcluded = (assignee: string) => exclusions.value.assignee.inclu
           </CollapsibleTrigger>
           <CollapsibleContent class="pl-3">
             <DropdownMenuCheckboxItem
-              v-for="option in statusOptions"
-              :key="option.value"
-              :model-value="isStatusExcluded(option.value)"
+              v-for="status in statuses"
+              :key="status.name"
+              :model-value="isStatusExcluded(status.name)"
               class="text-xs"
-              @update:model-value="toggleStatus(option.value)"
+              @update:model-value="toggleStatus(status.name)"
             >
               <template #indicator-icon>
                 <Check class="size-4" style="color: #ff3333" />
               </template>
-              <span :class="{ 'opacity-50': isStatusExcluded(option.value) }">{{ option.label }}</span>
+              <span :class="{ 'opacity-50': isStatusExcluded(status.name) }">
+                {{ status.isBuiltIn ? t(`issues.statusLabels.${status.name}`, status.name) : status.name }}
+              </span>
             </DropdownMenuCheckboxItem>
           </CollapsibleContent>
         </Collapsible>

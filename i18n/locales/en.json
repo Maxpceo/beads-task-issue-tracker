@@ -533,6 +533,7 @@
       "story": "Story",
       "milestone": "Milestone"
     },
+    "statusLoadFailed": "Could not load project statuses. Only built-in options are available.",
     "statusLabels": {
       "open": "Open",
       "in_progress": "In Progress",

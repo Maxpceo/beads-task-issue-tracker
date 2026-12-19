@@ -1,7 +1,8 @@
-import { type ComputedRef, reactive, computed, watch } from 'vue'
+import { shallowRef, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { logFrontend } from '~/utils/bd-api'
 import { useBeadsPath } from '~/composables/useBeadsPath'
+import { useCliClient } from '~/composables/useCliClient'
 
 export interface StatusMeta {
   name: string
@@ -13,7 +14,7 @@ export interface StatusMeta {
 
 interface BdStatusEntry {
   name: string
-  category: string
+  category: StatusMeta['category']
   icon?: string
   description?: string
 }
@@ -23,18 +24,14 @@ interface BdStatusesResponse {
   custom_statuses: BdStatusEntry[]
 }
 
-// Module-level reactive cache — keyed by project path
-const cacheByPath = reactive(new Map<string, StatusMeta[]>())
-const loadingPaths = new Set<string>()
-
 function toStatusMeta(entry: BdStatusEntry, isBuiltIn: boolean): StatusMeta {
-  const category = (['active', 'wip', 'frozen', 'done'].includes(entry.category)
-    ? entry.category
-    : 'active') as StatusMeta['category']
+  if (!entry.name.trim() || !['active', 'wip', 'frozen', 'done'].includes(entry.category)) {
+    throw new Error(`Invalid status: ${entry.name}:${entry.category}`)
+  }
   return {
     name: entry.name,
     label: entry.name.toUpperCase().replace(/_/g, ' '),
-    category,
+    category: entry.category,
     icon: entry.icon || undefined,
     isBuiltIn,
   }
@@ -52,46 +49,40 @@ export const BUILTIN_FALLBACK: StatusMeta[] = [
   { name: 'hooked', label: 'HOOKED', category: 'wip', isBuiltIn: true },
 ]
 
-async function loadForPath(path: string): Promise<void> {
-  if (cacheByPath.has(path) || loadingPaths.has(path)) return
-  loadingPaths.add(path)
+const { beadsPath } = useBeadsPath()
+const statuses = shallowRef(BUILTIN_FALLBACK)
+const statusLoadFailed = shallowRef(false)
+let generation = 0
+
+async function refresh() {
+  const path = beadsPath.value
+  const request = ++generation
+  statuses.value = BUILTIN_FALLBACK
+  statusLoadFailed.value = false
   try {
-    const response = await invoke<BdStatusesResponse>('bd_statuses', { options: { cwd: path } })
-    const built = response.built_in_statuses.map((s) => toStatusMeta(s, true))
-    const custom = response.custom_statuses.map((s) => toStatusMeta(s, false))
-    cacheByPath.set(path, [...built, ...custom])
-    logFrontend(
-      'info',
-      `[useStatuses] Loaded ${built.length} built-in + ${custom.length} custom statuses for ${path}`
-    ).catch(() => {})
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
-    logFrontend('warn', `[useStatuses] Failed to load statuses for ${path}: ${msg}`).catch(() => {})
-    cacheByPath.set(path, [...BUILTIN_FALLBACK])
-  } finally {
-    loadingPaths.delete(path)
+    const cwd = path && path !== '.' ? path : undefined
+    const response = await invoke<BdStatusesResponse>('bd_statuses', { options: { cwd } })
+    if (request !== generation) return
+    if (!response.built_in_statuses.length) throw new Error('Empty built-in status catalog')
+    statuses.value = [
+      ...response.built_in_statuses.map(s => toStatusMeta(s, true)),
+      ...response.custom_statuses.map(s => toStatusMeta(s, false)),
+    ]
+  } catch (error) {
+    if (request !== generation) return
+    statusLoadFailed.value = true
+    logFrontend('warn', `[useStatuses] Failed to load statuses for ${path}: ${error}`).catch(() => {})
   }
 }
 
-// Single module-level watcher — all useStatuses() calls share one load trigger
+// Like bd types, a catalog belongs to the active project and CLI, not just a path.
 if (import.meta.client) {
-  const { beadsPath } = useBeadsPath()
-  watch(beadsPath, (path) => { loadForPath(path) }, { immediate: true })
+  const { cliBinary } = useCliClient()
+  watch([beadsPath, cliBinary], refresh, { immediate: true, flush: 'sync' })
 }
 
-export function useStatuses(): { statuses: ComputedRef<StatusMeta[]>; getMeta: (name: string) => StatusMeta | undefined; refresh: () => Promise<void> } {
-  const { beadsPath } = useBeadsPath()
-
-  const statuses = computed<StatusMeta[]>(() => cacheByPath.get(beadsPath.value) ?? BUILTIN_FALLBACK)
-
-  function getMeta(name: string): StatusMeta | undefined {
-    return statuses.value.find((s) => s.name === name)
-  }
-
-  async function refresh(): Promise<void> {
-    cacheByPath.delete(beadsPath.value)
-    await loadForPath(beadsPath.value)
-  }
-
-  return { statuses, getMeta, refresh }
+/** Shared by the editor, filters, badges and dashboard. */
+export function useStatuses() {
+  const getMeta = (name: string) => statuses.value.find(s => s.name === name)
+  return { statuses, statusLoadFailed, getMeta, refresh }
 }
