@@ -357,6 +357,17 @@ pub struct BdRawDependent {
     pub dependency_type: Option<String>,
 }
 
+/// Keep the UI's text contract for both legacy strings and structured bd metadata.
+fn deserialize_issue_metadata<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<serde_json::Value>::deserialize(deserializer)?.map(|value| match value {
+        serde_json::Value::String(text) => text,
+        structured => structured.to_string(),
+    }))
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct BdRawIssue {
     pub id: String,
@@ -387,6 +398,7 @@ pub struct BdRawIssue {
     pub dependencies: Option<Vec<BdRawDependency>>,
     pub dependency_count: Option<i32>,
     pub dependent_count: Option<i32>,
+    #[serde(default, deserialize_with = "deserialize_issue_metadata")]
     pub metadata: Option<String>,
     pub spec_id: Option<String>,
     pub comment_count: Option<i32>,
@@ -6023,6 +6035,37 @@ mod tests {
     // -------------------------------------------------------------------------
     // parse_issues_jsonl_tolerant
     // -------------------------------------------------------------------------
+
+    #[test]
+    fn issue_metadata_survives_list_and_export() {
+        let mut issue: serde_json::Value = serde_json::from_str(&make_issue_line("kit-guq")).unwrap();
+        issue["status"] = serde_json::json!("review");
+        let metadata = serde_json::json!({"branch": "feat/guq", "worktree": "guq"});
+        issue["metadata"] = metadata.clone();
+        let legacy = metadata.to_string();
+        let mut text = issue.clone();
+        text["id"] = serde_json::json!("kit-old");
+        text["metadata"] = serde_json::json!(legacy);
+        let mut missing = issue.clone();
+        missing["id"] = serde_json::json!("kit-new");
+        missing.as_object_mut().unwrap().remove("metadata");
+        let null = make_issue_line("kit-null");
+        let list = format!("[{issue},{text},{missing},{null}]");
+        let export = format!("{issue}\n{text}\n{missing}\n{null}");
+        for rows in [
+            parse_issues_tolerant(&list, "test").unwrap(),
+            parse_issues_jsonl_tolerant(&export, "test").unwrap(),
+        ] {
+            let issues: Vec<_> = rows.into_iter().map(transform_issue).collect();
+            assert_eq!(issues.len(), 4);
+            assert_eq!(issues[0].id, "kit-guq");
+            assert_eq!(issues[0].status, "review");
+            assert_eq!(issues[0].metadata.as_ref(), Some(&legacy));
+            assert_eq!(issues[1].metadata.as_ref(), Some(&legacy));
+            assert!(issues[2].metadata.is_none());
+            assert!(issues[3].metadata.is_none());
+        }
+    }
 
     fn make_issue_line(id: &str) -> String {
         format!(

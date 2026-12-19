@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Issues with structured Beads metadata no longer disappear from the issue list and dashboard.
+
 ## [2.5.1] - 2026-12-14
 
 ### Highlights
