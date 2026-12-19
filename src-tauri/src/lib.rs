@@ -1444,6 +1444,23 @@ fn ensure_beads_permissions(beads_dir: &std::path::Path) {
     let _ = beads_dir;
 }
 
+fn bd_failure_reason(stdout: &str, stderr: &str, status: &str) -> String {
+    if let Ok(json) = serde_json::from_str::<serde_json::Value>(stdout) {
+        // bd 1.4 puts the specific rejection under failed, not in the summary.
+        for key in ["/failed/0/error", "/error"] {
+            if let Some(reason) = json.pointer(key).and_then(|v| v.as_str()) {
+                if !reason.trim().is_empty() {
+                    return reason.trim().to_owned();
+                }
+            }
+        }
+    }
+    if !stderr.trim().is_empty() {
+        return stderr.trim().to_owned();
+    }
+    format!("bd command failed with status: {status}")
+}
+
 fn execute_bd(command: &str, args: &[String], cwd: Option<&str>) -> Result<String, String> {
     let working_dir = cwd
         .map(String::from)
@@ -1503,10 +1520,11 @@ fn execute_bd(command: &str, args: &[String], cwd: Option<&str>) -> Result<Strin
             return Err("SCHEMA_MIGRATION_ERROR: Database schema is incompatible. Please use the repair function to fix this issue.".to_string());
         }
 
-        if !stderr.is_empty() {
-            return Err(stderr.to_string());
-        }
-        return Err(format!("bd command failed with status: {}", output.status));
+        return Err(bd_failure_reason(
+            &String::from_utf8_lossy(&output.stdout),
+            &stderr,
+            &output.status.to_string(),
+        ));
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
@@ -3619,6 +3637,32 @@ async fn bd_create(payload: CreatePayload) -> Result<Option<Issue>, String> {
     Ok(Some(transform_issue(raw_issue)))
 }
 
+/// An empty update response requires a successful read of the same issue.
+fn confirm_update(
+    id: &str,
+    output: String,
+    expected_title: Option<&str>,
+    show: impl FnOnce() -> Result<String, String>,
+) -> Result<Issue, String> {
+    let needs_show = output.trim().is_empty();
+    let output = if needs_show { show()? } else { output };
+    let value: serde_json::Value = serde_json::from_str(&output)
+        .map_err(|e| format!("Failed to parse updated issue: {e}"))?;
+    let issue = match value {
+        serde_json::Value::Array(items) => items.into_iter().next().unwrap_or_default(),
+        object => object,
+    };
+    let raw: BdRawIssue = serde_json::from_value(issue)
+        .map_err(|e| format!("Could not confirm update of {id}: {e}"))?;
+    if raw.id != id {
+        return Err(format!("Expected updated issue {id}, got {}", raw.id));
+    }
+    if needs_show && expected_title.is_some_and(|title| title != raw.title) {
+        return Err(format!("bd show did not confirm the updated title of {id}"));
+    }
+    Ok(transform_issue(raw))
+}
+
 #[tauri::command]
 async fn bd_update(id: String, updates: UpdatePayload) -> Result<Option<Issue>, String> {
     // Always log update calls for debugging (regardless of LOGGING_ENABLED)
@@ -3693,56 +3737,10 @@ async fn bd_update(id: String, updates: UpdatePayload) -> Result<Option<Issue>, 
 
     log::info!("[bd_update] Raw output: {}", output.chars().take(500).collect::<String>());
 
-    // Handle empty output from bd CLI (some updates return empty response)
-    let trimmed_output = output.trim();
-    if trimmed_output.is_empty() {
-        log::info!("[bd_update] Empty response from bd, fetching issue {} to get updated data", id);
-        // Fetch the updated issue directly
-        let show_output = execute_bd("show", std::slice::from_ref(&id), updates.cwd.as_deref())?;
-        let show_result: serde_json::Value = serde_json::from_str(&show_output)
-            .map_err(|e| {
-                log::error!("[bd_update] Failed to parse show JSON: {}", e);
-                format!("Failed to fetch updated issue: {}", e)
-            })?;
-
-        let raw_issue: Option<BdRawIssue> = if show_result.is_array() {
-            show_result.as_array()
-                .and_then(|arr| arr.first())
-                .and_then(|v| serde_json::from_value(v.clone()).ok())
-        } else {
-            serde_json::from_value(show_result).ok()
-        };
-
-        return Ok(raw_issue.map(transform_issue));
-    }
-
-    // bd update can return either a single object or an array
-    let result: serde_json::Value = serde_json::from_str(trimmed_output)
-        .map_err(|e| {
-            log::error!("[bd_update] Failed to parse JSON: {}", e);
-            format!("Failed to parse updated issue: {}", e)
-        })?;
-
-    let raw_issue: Option<BdRawIssue> = if result.is_array() {
-        log::info!("[bd_update] Result is array");
-        result.as_array()
-            .and_then(|arr| arr.first())
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-    } else {
-        log::info!("[bd_update] Result is object");
-        serde_json::from_value(result.clone()).map_err(|e| {
-            log::error!("[bd_update] Failed to parse issue from result: {}", e);
-            e
-        }).ok()
-    };
-
-    if let Some(ref issue) = raw_issue {
-        log::info!("[bd_update] Updated issue {} - new status: {}", id, issue.status);
-    } else {
-        log::warn!("[bd_update] Could not parse updated issue from response");
-    }
-
-    Ok(raw_issue.map(transform_issue))
+    confirm_update(&id, output, updates.title.as_deref(), || {
+        execute_bd("show", std::slice::from_ref(&id), updates.cwd.as_deref())
+    })
+    .map(Some)
 }
 
 #[tauri::command]
@@ -6065,6 +6063,31 @@ mod tests {
             assert!(issues[2].metadata.is_none());
             assert!(issues[3].metadata.is_none());
         }
+    }
+
+    #[test]
+    fn bd_failure_reports_rejection_or_exit_status() {
+        let json = r#"{"error":"1 failed","failed":[{"error":"--notes would replace existing notes"}]}"#;
+        assert_eq!(bd_failure_reason(json, "", "1"), "--notes would replace existing notes");
+        assert_eq!(bd_failure_reason(r#"{"error":"invalid"}"#, "", "1"), "invalid");
+        assert_eq!(bd_failure_reason("", "denied\n", "1"), "denied");
+        assert_eq!(bd_failure_reason("", "", "1"), "bd command failed with status: 1");
+    }
+
+    #[test]
+    fn confirm_update_requires_the_requested_issue() {
+        let issue = make_issue_line("lab-1");
+        let direct = confirm_update("lab-1", issue.clone(), None, || panic!("unexpected show")).unwrap();
+        assert_eq!(direct.id, "lab-1");
+        let read = confirm_update("lab-1", String::new(), Some("Test lab-1"), || {
+            Ok(format!("[{issue}]"))
+        }).unwrap();
+        assert!(confirm_update("lab-1", String::new(), Some("Edited"), || Ok(issue)).is_err());
+        assert_eq!(read.id, "lab-1");
+        for missing in ["", "[]", "null", &make_issue_line("lab-2")] {
+            assert!(confirm_update("lab-1", String::new(), None, || Ok(missing.into())).is_err());
+        }
+        assert!(confirm_update("lab-1", String::new(), None, || Err("denied".into())).is_err());
     }
 
     fn make_issue_line(id: &str) -> String {

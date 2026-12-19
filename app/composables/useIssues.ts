@@ -616,10 +616,10 @@ export function useIssues() {
 
     try {
       const data = await bdUpdate(id, payload, getPath())
-      localWriteNotifier?.()
 
       // Update local list directly with API response (no need to refetch)
       if (data) {
+        localWriteNotifier?.()
         const index = issues.value.findIndex(i => i.id === id)
         if (index !== -1) {
           issues.value[index] = data
@@ -632,7 +632,7 @@ export function useIssues() {
 
       return data
     } catch (e) {
-      error.value = e instanceof Error ? e.message : 'Failed to update issue'
+      error.value = e instanceof Error ? e.message : typeof e === 'string' ? e : null
       return null
     } finally {
       isUpdating.value = false

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Rejected or unconfirmed issue edits now keep the draft open and show the error instead of reporting success.
+
 ## [2.5.2] - 2026-12-19
 
 ### Highlights

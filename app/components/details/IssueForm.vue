@@ -27,6 +27,7 @@ const props = defineProps<{
   issue?: Issue | null
   isNew?: boolean
   isSaving?: boolean
+  saveError?: string | null
   availableEpics?: EpicOption[]
   availableLabels?: string[]
   defaultParent?: string
@@ -68,7 +69,9 @@ const form = reactive({
 
 watch(
   () => props.issue,
-  (newIssue) => {
+  (newIssue, previous) => {
+    // A background refresh must not overwrite a rejected draft.
+    if (props.saveError && newIssue?.id === previous?.id) return
     if (newIssue) {
       form.title = newIssue.title
       form.description = newIssue.description || ''
@@ -420,6 +423,10 @@ const attachFile = async () => {
         </div>
       </div>
     </ScrollArea>
+
+    <p v-if="saveError" role="alert" class="max-h-24 overflow-y-auto wrap-anywhere text-xs text-destructive">
+      {{ saveError }}
+    </p>
 
     <!-- Footer fixe: boutons -->
     <div class="flex justify-end gap-2 pt-3 border-t border-border">

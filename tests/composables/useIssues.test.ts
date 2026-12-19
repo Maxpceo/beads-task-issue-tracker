@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref } from 'vue'
 import type { Issue } from '~/types/issue'
 import { makeDeferred } from '../helpers/deferred'
-import { bdCreate, bdPollData, bdList, bdShow, bdSearch, logFrontend } from '~/utils/bd-api'
+import { bdCreate, bdPollData, bdList, bdShow, bdSearch, bdUpdate, logFrontend } from '~/utils/bd-api'
 import type { PollData } from '~/utils/bd-api'
 
 // Мокируем все composable-зависимости useIssues до импорта
@@ -395,6 +395,35 @@ describe('fetchIssues — stale-path guard', () => {
     await promiseB
 
     expect(isLoading.value).toBe(false)
+  })
+})
+
+describe('updateIssue', () => {
+  it('keeps the selection on rejection or null and exposes only the confirmed retry on reopen', async () => {
+    resetForTests()
+    const { selectIssue, selectedIssue, issues, error, updateIssue, fetchIssue } = useIssues()
+    const original = makeIssue('a-1')
+    issues.value = [original]
+    selectIssue(original)
+    const draft = { title: 'Edited' }
+    vi.mocked(bdUpdate)
+      .mockRejectedValueOnce('notes rejected')
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ ...original, ...draft })
+
+    expect(await updateIssue(original.id, draft)).toBeNull()
+    expect(error.value).toBe('notes rejected')
+    expect(await updateIssue(original.id, draft)).toBeNull()
+    expect(error.value).toBeNull()
+    expect(selectedIssue.value).toEqual(original)
+    expect(issues.value).toEqual([original])
+
+    expect(await updateIssue(original.id, draft)).toMatchObject(draft)
+    selectIssue(null)
+    expect(issues.value[0]).toMatchObject(draft)
+    vi.mocked(bdShow).mockResolvedValueOnce({ ...original, ...draft })
+    await fetchIssue(original.id)
+    expect(selectedIssue.value?.title).toBe(draft.title)
   })
 })
 

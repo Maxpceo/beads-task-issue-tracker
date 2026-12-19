@@ -773,7 +773,13 @@ const handleCancelEdit = () => {
   isCreatingNew.value = false
 }
 
+const saveError = ref<string | null>(null)
+watch([isEditMode, isCreatingNew, () => selectedIssue.value?.id], () => {
+  saveError.value = null
+})
+
 const handleSaveIssue = async (payload: UpdateIssuePayload) => {
+  saveError.value = null
   try {
     if (isCreatingNew.value) {
       // Use the parent from payload (set in form) or from defaultParent (set via create-child)
@@ -801,7 +807,13 @@ const handleSaveIssue = async (payload: UpdateIssuePayload) => {
       defaultParent.value = undefined
     } else if (selectedIssue.value) {
       const savedId = selectedIssue.value.id
-      await updateIssue(savedId, payload)
+      const updated = await updateIssue(savedId, payload)
+      if (selectedIssue.value?.id !== savedId || !isEditMode.value || isCreatingNew.value) return
+      if (!updated) {
+        const message = t('page.notifications.saveFailed')
+        saveError.value = issuesError.value ? `${message}: ${issuesError.value}` : message
+        return
+      }
       // Fetch full issue details to get comments and all fields
       await fetchIssue(savedId)
       notifySuccess(t('page.notifications.issueSaved'), undefined, { issueId: savedId })
@@ -1253,6 +1265,7 @@ watch(
               :issue="isCreatingNew ? null : selectedIssue"
               :is-new="isCreatingNew"
               :is-saving="isUpdating"
+              :save-error="saveError"
               :available-epics="availableEpics"
               :available-labels="availableLabels"
               :default-parent="defaultParent"
@@ -1429,6 +1442,7 @@ watch(
             :issue="isCreatingNew ? null : selectedIssue"
             :is-new="isCreatingNew"
             :is-saving="isUpdating"
+            :save-error="saveError"
             :available-epics="availableEpics"
             :available-labels="availableLabels"
             :default-parent="defaultParent"
