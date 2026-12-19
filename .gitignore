@@ -24,6 +24,7 @@ node_modules
 .vscode
 .claude/settings.local.json
 .claude_root
+/.beads.gate.lock
 .beads/*
 # Whitelist: formula files are versioned workflow templates
 !.beads/formulas/
