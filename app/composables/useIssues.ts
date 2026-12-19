@@ -2,7 +2,7 @@ import { ref, computed, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Issue, CreateIssuePayload, UpdateIssuePayload } from '~/types/issue'
 import { useNotification } from '~/composables/useNotification'
-import { bdList, bdCount, bdShow, bdCreate, bdUpdate, bdClose, bdDelete, bdAddComment, bdAddDependency, bdRemoveDependency, bdAddRelation, bdRemoveRelation, bdPurgeOrphanAttachments, bdPollData, bdPollDataCached, bdSearch, bdLabelAdd, bdLabelRemove, logFrontend, type BdListOptions, type PollData } from '~/utils/bd-api'
+import { bdList, bdCount, bdShow, bdCreate, bdUpdate, bdClose, bdDelete, bdAddComment, bdAddDependency, bdRemoveDependency, bdAddRelation, bdRemoveRelation, bdPollData, bdPollDataCached, bdSearch, bdLabelAdd, bdLabelRemove, logFrontend, type BdListOptions, type PollData } from '~/utils/bd-api'
 import { useProjectStorage } from '~/composables/useProjectStorage'
 import {
   deduplicateIssues,
@@ -719,11 +719,6 @@ export function useIssues() {
       if (selectedIssue.value?.id === id) {
         selectedIssue.value = null
       }
-
-      // Purge orphan attachments (silently, no need to wait or handle errors)
-      bdPurgeOrphanAttachments(getPath()).catch(() => {
-        // Silently ignore purge errors - it's a cleanup operation
-      })
 
       return true
     } catch (e) {

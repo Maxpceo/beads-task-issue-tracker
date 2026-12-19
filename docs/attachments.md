@@ -42,9 +42,7 @@ The **filesystem** is the sole source of truth for attachments. The `external_re
 
 ### Deleting an issue
 
-1. The issue is deleted via `bd delete {id} --force --hard`
-2. The entire `.beads/attachments/{issue-id}/` folder is deleted
-3. An orphan purge mechanism also cleans up leftover attachment folders
+Tracker removes only `.beads/attachments/{short-id}/` after `bd delete` succeeds. If the command fails, all attachments stay in place. Tracker never purges folders based on `bd list`: even `--all` can omit issues such as gates.
 
 ## External References
 

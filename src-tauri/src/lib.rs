@@ -534,14 +534,6 @@ pub struct DirectoryEntry {
     pub uses_dolt: bool,
 }
 
-#[derive(Debug, Serialize)]
-pub struct PurgeResult {
-    #[serde(rename = "deletedCount")]
-    pub deleted_count: usize,
-    #[serde(rename = "deletedFolders")]
-    pub deleted_folders: Vec<String>,
-}
-
 #[derive(Debug, Serialize, Deserialize)]
 pub struct FsListResult {
     #[serde(rename = "currentPath")]
@@ -4302,87 +4294,6 @@ fn base64_encode(data: &[u8]) -> String {
     result
 }
 
-#[tauri::command]
-async fn purge_orphan_attachments(project_path: String) -> Result<PurgeResult, String> {
-    log::info!("[purge_orphan_attachments] project: {}", project_path);
-
-    // Calculate absolute project path (reusing pattern from bd_delete)
-    let abs_project_path = if project_path == "." || project_path.is_empty() {
-        env::current_dir().map_err(|e| format!("Failed to get current directory: {}", e))?
-    } else {
-        let p = PathBuf::from(&project_path);
-        if p.is_relative() {
-            let cwd = env::current_dir()
-                .map_err(|e| format!("Failed to get current directory: {}", e))?;
-            cwd.join(&p)
-        } else {
-            p
-        }
-    };
-
-    let abs_project_path = abs_project_path
-        .canonicalize()
-        .map_err(|e| format!("Failed to resolve project path: {}", e))?;
-
-    // Build attachments directory path
-    let attachments_dir = abs_project_path.join(".beads").join("attachments");
-
-    // If attachments directory doesn't exist, nothing to purge
-    if !attachments_dir.exists() || !attachments_dir.is_dir() {
-        log::info!("[purge_orphan_attachments] No attachments directory found");
-        return Ok(PurgeResult {
-            deleted_count: 0,
-            deleted_folders: vec![],
-        });
-    }
-
-    // Get list of all existing issue IDs via bd list --all
-    let existing_ids: std::collections::HashSet<String> = {
-        let output = execute_bd("list", &["--all".to_string(), "--limit=0".to_string()], Some(&abs_project_path.to_string_lossy()))?;
-        let issues = parse_issues_tolerant(&output, "purge_orphan_attachments")?;
-        issues.into_iter().map(|i| i.id).collect()
-    };
-
-    log::info!("[purge_orphan_attachments] Found {} existing issues", existing_ids.len());
-
-    // List all subdirectories in attachments folder
-    let entries = fs::read_dir(&attachments_dir)
-        .map_err(|e| format!("Failed to read attachments directory: {}", e))?;
-
-    let mut deleted_folders: Vec<String> = Vec::new();
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
-
-        let folder_name = match path.file_name() {
-            Some(name) => name.to_string_lossy().to_string(),
-            None => continue,
-        };
-
-        // Check if this folder corresponds to an existing issue (folders use short IDs)
-        let is_owned = existing_ids.iter().any(|id| issue_short_id(id) == folder_name);
-        if !is_owned {
-            log::info!("[purge_orphan_attachments] Deleting orphan folder: {}", folder_name);
-            if let Err(e) = fs::remove_dir_all(&path) {
-                log::warn!("[purge_orphan_attachments] Failed to delete {}: {}", folder_name, e);
-            } else {
-                deleted_folders.push(folder_name);
-            }
-        }
-    }
-
-    let deleted_count = deleted_folders.len();
-    log::info!("[purge_orphan_attachments] Purged {} orphan folders", deleted_count);
-
-    Ok(PurgeResult {
-        deleted_count,
-        deleted_folders,
-    })
-}
-
 /// Sanitize a filename for safe storage and br JSONL compatibility.
 /// Converts to kebab-case, strips diacritics, removes unsafe chars.
 /// Example: "Screenshot 2026-02-24 à 10.30.png" → "screenshot-2026-02-24-a-10-30.png"
@@ -5468,7 +5379,6 @@ pub fn run() {
             delete_attachment,
             read_text_file,
             write_text_file,
-            purge_orphan_attachments,
             check_refs_migration,
             migrate_attachment_refs,
             start_watching,
@@ -5489,6 +5399,50 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "run separately with isolated HOME and absolute BD_TEST_BINARY (bd 1.3.4 or 1.4.0)"]
+    fn delete_preserves_other_attachments() {
+        let binary = env::var("BD_TEST_BINARY").unwrap();
+        tauri::async_runtime::block_on(set_cli_binary_path(binary.clone())).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let bd = |args: &[&str]| {
+            let out = Command::new(&binary).current_dir(root).args(args).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        bd(&["init", "-p", "att", "--skip-hooks", "--skip-agents"]);
+        let target = bd(&["create", "target", "--silent"]);
+        let normal = bd(&["create", "normal", "--silent"]);
+        let gate = bd(&["create", "hidden", "-t", "gate", "--silent"]);
+        let skipped = bd(&["create", "skipped", "--silent"]);
+        let list = bd(&["list", "--all", "--limit=0", "--json"]);
+        assert!(!list.contains(&gate));
+        assert!(bd(&["list", "--all", "--limit=0", "--include-gates", "--json"]).contains(&gate));
+        let mut rows: Vec<serde_json::Value> = serde_json::from_str(&list).unwrap();
+        rows.iter_mut().find(|r| r["id"] == skipped).unwrap()["title"] = serde_json::json!([]);
+        let parsed = parse_issues_tolerant(&serde_json::to_string(&rows).unwrap(), "test").unwrap();
+        assert!(parsed.iter().any(|r| r.id == normal));
+        assert!(!parsed.iter().any(|r| r.id == skipped));
+
+        let folder = |id: &str| root.join(".beads/attachments").join(issue_short_id(id));
+        let delete = |id: &str| tauri::async_runtime::block_on(bd_delete(
+            id.to_owned(), CwdOptions { cwd: Some(root.display().to_string()) },
+        ));
+        let missing = "att-zzzzzzzz";
+        let owners = [target.as_str(), &normal, &gate, &skipped, missing];
+        for id in owners {
+            fs::create_dir_all(folder(id)).unwrap();
+            fs::write(folder(id).join("note.md"), id).unwrap();
+        }
+        let check = |id: &str| assert_eq!(fs::read(folder(id).join("note.md")).unwrap(), id.as_bytes());
+        assert!(delete(missing).is_err());
+        owners.into_iter().for_each(check);
+        delete(&target).unwrap();
+        assert!(!folder(&target).exists());
+        owners.into_iter().skip(1).for_each(check);
+    }
 
     #[test]
     fn notes_clear_is_versioned_and_replacement_never_forced() {

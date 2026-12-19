@@ -619,22 +619,6 @@ export async function bdSync(path?: string): Promise<void> {
   // Web fallback - no-op (sync not available in web mode)
 }
 
-export interface PurgeResult {
-  deletedCount: number
-  deletedFolders: string[]
-}
-
-export async function bdPurgeOrphanAttachments(path?: string): Promise<PurgeResult> {
-  if (isTauri()) {
-    return invoke<PurgeResult>('purge_orphan_attachments', {
-      projectPath: path || '.',
-    })
-  }
-  // No server implementation needed
-  return { deletedCount: 0, deletedFolders: [] }
-}
-
-
 // ============================================================================
 // Debug / Logging API
 // ============================================================================

@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Deleting an issue no longer removes attachments of other issues missing from the bd list.
 - Dolt schema refusals now show both versions and the need for an external backup. Legacy migration no longer deletes data or retries via `init` and `import`.
 - Issues retain their original bd type instead of appearing as `task`. The editor and both filters now offer the active project’s core, system, and custom types.
 - Issue edits now send only changed fields, preserving unrelated external updates and using the correct notes clearing command for each bd version.

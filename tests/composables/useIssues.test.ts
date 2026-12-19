@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref } from 'vue'
 import type { Issue } from '~/types/issue'
 import { makeDeferred } from '../helpers/deferred'
-import { bdCreate, bdPollData, bdList, bdShow, bdSearch, bdUpdate, logFrontend } from '~/utils/bd-api'
+import { bdCreate, bdDelete, bdPollData, bdList, bdShow, bdSearch, bdUpdate, logFrontend } from '~/utils/bd-api'
 import type { PollData } from '~/utils/bd-api'
 
 // Мокируем все composable-зависимости useIssues до импорта
@@ -36,7 +36,6 @@ vi.mock('~/utils/bd-api', () => ({
   bdRemoveDependency: vi.fn().mockResolvedValue(undefined),
   bdAddRelation: vi.fn().mockResolvedValue(undefined),
   bdRemoveRelation: vi.fn().mockResolvedValue(undefined),
-  bdPurgeOrphanAttachments: vi.fn().mockResolvedValue(undefined),
   bdPollData: vi.fn().mockResolvedValue({ openIssues: [], closedIssues: [], readyIssues: [] }),
   bdPollDataCached: vi.fn().mockResolvedValue(null),
   bdSearch: vi.fn().mockResolvedValue([]),
@@ -405,6 +404,18 @@ describe('fetchIssues — stale-path guard', () => {
 
     expect(isLoading.value).toBe(false)
   })
+})
+
+it('deletes only the chosen issue without a follow-up purge or a complete list', async () => {
+  resetForTests()
+  const { deleteIssue, issues } = useIssues()
+  issues.value = [makeIssue('a-1'), makeIssue('a-2')]
+  vi.mocked(bdDelete).mockRejectedValueOnce(new Error('refused'))
+  expect(await deleteIssue('a-1')).toBe(false)
+  expect(issues.value.map(i => i.id)).toEqual(['a-1', 'a-2'])
+
+  expect(await deleteIssue('a-1')).toBe(true)
+  expect(issues.value.map(i => i.id)).toEqual(['a-2'])
 })
 
 describe('updateIssue', () => {
