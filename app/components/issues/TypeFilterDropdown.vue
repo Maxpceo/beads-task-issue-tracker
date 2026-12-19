@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useIssueTypes } from '~/composables/useIssueTypes'
 import type { IssueType } from '~/types/issue'
 import { Button } from '~/components/ui/button'
 import {
@@ -26,16 +27,7 @@ defineEmits<{
 
 const { t } = useI18n()
 
-const typeOptions = computed<{ value: IssueType; label: string }[]>(() => [
-  { value: 'bug', label: t('issues.typeLabels.bug') },
-  { value: 'task', label: t('issues.typeLabels.task') },
-  { value: 'feature', label: t('issues.typeLabels.feature') },
-  { value: 'epic', label: t('issues.typeLabels.epic') },
-  { value: 'chore', label: t('issues.typeLabels.chore') },
-  { value: 'spike', label: t('issues.typeLabels.spike') },
-  { value: 'story', label: t('issues.typeLabels.story') },
-  { value: 'milestone', label: t('issues.typeLabels.milestone') },
-])
+const { issueTypes } = useIssueTypes()
 
 const isSelected = (type: IssueType) => props.selectedTypes.includes(type)
 </script>
@@ -69,13 +61,13 @@ const isSelected = (type: IssueType) => props.selectedTypes.includes(type)
       <TooltipContent>{{ t('issues.filters.filterByType') }}</TooltipContent>
       <DropdownMenuContent align="start" class="w-36">
       <DropdownMenuCheckboxItem
-        v-for="opt in typeOptions"
-        :key="opt.value"
-        :model-value="isSelected(opt.value)"
+        v-for="type in issueTypes"
+        :key="type"
+        :model-value="isSelected(type)"
         class="text-xs cursor-pointer"
-        @select.prevent="$emit('toggle', opt.value)"
+        @select.prevent="$emit('toggle', type)"
       >
-        <TypeBadge :type="opt.value" size="sm" />
+        <TypeBadge :type="type" size="sm" />
       </DropdownMenuCheckboxItem>
       </DropdownMenuContent>
     </DropdownMenu>

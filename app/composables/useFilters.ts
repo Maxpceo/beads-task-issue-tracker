@@ -1,6 +1,7 @@
 import { computed, watch } from 'vue'
 import type { FilterState, IssueStatus, IssueType, IssuePriority } from '~/types/issue'
 import { useProjectStorage } from '~/composables/useProjectStorage'
+import { useIssueTypes } from '~/composables/useIssueTypes'
 import { useStatuses } from '~/composables/useStatuses'
 import { computeWorkflowStatuses, computeWipStatuses } from '~/utils/workflow-statuses'
 import { isStatusSetEqual } from '~/utils/issue-helpers'
@@ -105,7 +106,7 @@ export function useFilters() {
     filters.value.status = [...statuses]
   }
 
-  const allTypes: IssueType[] = ['bug', 'task', 'feature', 'epic', 'chore', 'spike', 'story', 'milestone']
+  const { issueTypes: allTypes } = useIssueTypes()
   const allPriorities: IssuePriority[] = ['p0', 'p1', 'p2', 'p3', 'p4']
 
   const setAllFilters = () => {

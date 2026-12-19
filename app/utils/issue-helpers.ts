@@ -2,7 +2,8 @@
  * Pure helper functions for issue data manipulation.
  * Extracted from useIssues composable for testability.
  */
-import type { Issue, DashboardStats, IssueType, IssuePriority, IssueStatus, ChildIssue } from '~/types/issue'
+import { LEGACY_ISSUE_TYPES } from '~/types/issue'
+import type { Issue, DashboardStats, IssuePriority, IssueStatus, ChildIssue } from '~/types/issue'
 import type { StatusMeta } from '~/composables/useStatuses'
 import type { IssueGroup } from '~/composables/useIssues'
 import {
@@ -620,9 +621,11 @@ export function computeStatsFromIssues(issues: Issue[], statuses?: StatusMeta[])
     deferred: 0,
     workflow: 0,
     ready: 0,
-    byType: { bug: 0, task: 0, feature: 0, epic: 0, chore: 0, spike: 0, story: 0, milestone: 0 },
+    byType: Object.create(null),
     byPriority: { p0: 0, p1: 0, p2: 0, p3: 0, p4: 0 },
   }
+
+  for (const type of LEGACY_ISSUE_TYPES) stats.byType[type] = 0
 
   // Category-mode: use statuses map for full category-based routing.
   // Legacy-mode: fall back to literal status names for backward compat (unit tests, etc.).
@@ -660,9 +663,7 @@ export function computeStatsFromIssues(issues: Issue[], statuses?: StatusMeta[])
       }
     }
 
-    if (issue.type in stats.byType) {
-      stats.byType[issue.type]++
-    }
+    stats.byType[issue.type] = (stats.byType[issue.type] ?? 0) + 1
 
     if (issue.priority in stats.byPriority) {
       stats.byPriority[issue.priority]++

@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { useIssueTypes } from '~/composables/useIssueTypes'
 import { nextTick } from 'vue'
 import { ImageIcon } from 'lucide-vue-next'
 import { logFrontend } from '~/utils/bd-api'
 import { changedIssueFields, issueFormValues } from '~/utils/issue-form'
-import type { Issue, IssueType, IssueStatus, IssuePriority, UpdateIssuePayload } from '~/types/issue'
+import type { Issue, IssueStatus, IssuePriority, UpdateIssuePayload } from '~/types/issue'
 import { Button } from '~/components/ui/button'
 import { Input } from '~/components/ui/input'
 import { Textarea } from '~/components/ui/textarea'
@@ -77,16 +78,7 @@ watch(
   { immediate: true }
 )
 
-const typeOptions = computed<{ value: IssueType; label: string }[]>(() => [
-  { value: 'bug', label: t('issues.typeLabels.bug') },
-  { value: 'task', label: t('issues.typeLabels.task') },
-  { value: 'feature', label: t('issues.typeLabels.feature') },
-  { value: 'epic', label: t('issues.typeLabels.epic') },
-  { value: 'chore', label: t('issues.typeLabels.chore') },
-  { value: 'spike', label: t('issues.typeLabels.spike') },
-  { value: 'story', label: t('issues.typeLabels.story') },
-  { value: 'milestone', label: t('issues.typeLabels.milestone') },
-])
+const { issueTypes } = useIssueTypes(() => props.isNew ? undefined : props.issue?.type)
 
 const statusOptions = computed<{ value: IssueStatus; label: string }[]>(() => [
   { value: 'open', label: t('issues.statusLabels.open') },
@@ -171,17 +163,17 @@ const attachFile = async () => {
         <div class="flex items-center gap-1.5">
           <Label for="type" class="text-[10px] uppercase tracking-wide text-sky-400 whitespace-nowrap">{{ t('details.form.type') }}</Label>
           <Select v-model="form.type">
-            <SelectTrigger class="h-7 text-xs w-28">
+            <SelectTrigger id="type" class="h-7 text-xs w-28" :title="form.type">
               <SelectValue :placeholder="t('details.form.type')" />
             </SelectTrigger>
             <SelectContent>
               <SelectItem
-                v-for="opt in typeOptions"
-                :key="opt.value"
-                :value="opt.value"
+                v-for="type in issueTypes"
+                :key="type"
+                :value="type"
                 class="text-xs"
               >
-                {{ opt.label }}
+                {{ type }}
               </SelectItem>
             </SelectContent>
           </Select>

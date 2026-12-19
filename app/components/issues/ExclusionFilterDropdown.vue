@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useIssueTypes } from '~/composables/useIssueTypes'
 import type { IssueStatus, IssueType, IssuePriority } from '~/types/issue'
 import { Check } from 'lucide-vue-next'
 import {
@@ -68,16 +69,7 @@ const priorityOptions = computed<{ value: IssuePriority; label: string }[]>(() =
 ])
 
 // Type options
-const typeOptions = computed<{ value: IssueType; label: string }[]>(() => [
-  { value: 'bug', label: t('issues.typeLabels.bug') },
-  { value: 'feature', label: t('issues.typeLabels.feature') },
-  { value: 'task', label: t('issues.typeLabels.task') },
-  { value: 'epic', label: t('issues.typeLabels.epic') },
-  { value: 'chore', label: t('issues.typeLabels.chore') },
-  { value: 'spike', label: t('issues.typeLabels.spike') },
-  { value: 'story', label: t('issues.typeLabels.story') },
-  { value: 'milestone', label: t('issues.typeLabels.milestone') },
-])
+const { issueTypes } = useIssueTypes()
 
 const isStatusExcluded = (status: IssueStatus) => exclusions.value.status.includes(status)
 const isPriorityExcluded = (priority: IssuePriority) => exclusions.value.priority.includes(priority)
@@ -138,16 +130,16 @@ const isAssigneeExcluded = (assignee: string) => exclusions.value.assignee.inclu
           </CollapsibleTrigger>
           <CollapsibleContent class="pl-3">
             <DropdownMenuCheckboxItem
-              v-for="option in typeOptions"
-              :key="option.value"
-              :model-value="isTypeExcluded(option.value)"
+              v-for="type in issueTypes"
+              :key="type"
+              :model-value="isTypeExcluded(type)"
               class="text-xs"
-              @update:model-value="toggleType(option.value)"
+              @update:model-value="toggleType(type)"
             >
               <template #indicator-icon>
                 <Check class="size-4" style="color: #ff3333" />
               </template>
-              <span :class="{ 'opacity-50': isTypeExcluded(option.value) }">{{ option.label }}</span>
+              <span :class="{ 'opacity-50': isTypeExcluded(type) }">{{ type }}</span>
             </DropdownMenuCheckboxItem>
           </CollapsibleContent>
         </Collapsible>

@@ -118,6 +118,16 @@ describe('computeStatsFromIssues', () => {
     expect(stats.byType.chore).toBe(1)
   })
 
+  it('counts project and unlisted type names exactly, including object keys', () => {
+    const issues = ['decision', 'proposal', 'proposal', 'Unknown-Case', '__proto__'].map(type => makeIssue({ type }))
+    const { byType } = computeStatsFromIssues(issues)
+    expect(byType.decision).toBe(1)
+    expect(byType.proposal).toBe(2)
+    expect(byType['Unknown-Case']).toBe(1)
+    expect(byType['__proto__']).toBe(1)
+    expect(byType.task).toBe(0)
+  })
+
   it('counts by priority', () => {
     const issues = [
       makeIssue({ id: '1', priority: 'p0' }),

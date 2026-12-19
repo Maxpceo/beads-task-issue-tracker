@@ -10,16 +10,14 @@ const props = defineProps<{
 const { t } = useI18n()
 const { showBadgeIcons } = useTheme()
 
-const typeConfig: Record<IssueType, { label: string; class: string }> = {
-  bug: { label: 'BUG', class: 'badge-gradient bg-type-bug-gradient text-white' },
-  task: { label: 'TASK', class: 'badge-gradient bg-type-task-gradient text-white' },
-  feature: { label: 'FEATURE', class: 'badge-gradient bg-type-feature-gradient text-white' },
-  epic: { label: 'EPIC', class: 'badge-gradient bg-type-epic-gradient text-white' },
-  chore: { label: 'CHORE', class: 'badge-gradient bg-type-chore-gradient text-white' },
-  spike: { label: 'SPIKE', class: 'badge-gradient bg-muted text-muted-foreground border border-border' },
-  story: { label: 'STORY', class: 'badge-gradient bg-muted text-muted-foreground border border-border' },
-  milestone: { label: 'MILESTONE', class: 'badge-gradient bg-muted text-muted-foreground border border-border' },
+const typeClasses: Record<IssueType, string> = {
+  bug: 'badge-gradient bg-type-bug-gradient text-white',
+  task: 'badge-gradient bg-type-task-gradient text-white',
+  feature: 'badge-gradient bg-type-feature-gradient text-white',
+  epic: 'badge-gradient bg-type-epic-gradient text-white',
+  chore: 'badge-gradient bg-type-chore-gradient text-white',
 }
+const neutralClass = 'badge-gradient bg-muted text-muted-foreground border border-border'
 
 // SVG icon paths for each type (12x12 viewBox)
 const typeIcons: Record<IssueType, string> = {
@@ -33,16 +31,17 @@ const typeIcons: Record<IssueType, string> = {
   milestone: 'M2 2v10M2 2l7 3-7 3',
 }
 
-const config = computed(() => typeConfig[props.type] || typeConfig.task)
+const badgeClass = computed(() => Object.hasOwn(typeClasses, props.type) ? typeClasses[props.type] : neutralClass)
+const icon = computed(() => Object.hasOwn(typeIcons, props.type) ? typeIcons[props.type] : undefined)
 </script>
 
 <template>
-  <Badge :class="[config.class, size === 'sm' ? 'text-[10px] px-1.5 py-0' : '']" variant="secondary" :aria-label="t('issues.badges.typeAria', { type })">
-    <span v-if="showBadgeIcons" class="inline-flex items-center mr-1">
+  <Badge :class="[badgeClass, size === 'sm' ? 'text-[10px] px-1.5 py-0' : '']" variant="secondary" :title="type" :aria-label="t('issues.badges.typeAria', { type })">
+    <span v-if="showBadgeIcons && icon" class="inline-flex items-center mr-1">
       <svg class="w-3 h-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path :d="typeIcons[type] || typeIcons.task" />
+        <path :d="icon" />
       </svg>
     </span>
-    {{ config.label }}
+    {{ type }}
   </Badge>
 </template>

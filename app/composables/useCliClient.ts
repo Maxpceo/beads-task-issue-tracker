@@ -1,3 +1,4 @@
+import { computed, ref } from 'vue'
 import { getCliBinaryPath } from '~/utils/bd-api'
 
 // Singleton state — shared across all callers

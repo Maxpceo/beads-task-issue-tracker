@@ -11,6 +11,14 @@ describe('issue edits', () => {
     expect(changedIssueFields(original, draft)).toStrictEqual({ title: 'new' })
   })
 
+  it.each(['decision', 'proposal', 'Unknown-Case', 'bug'])('preserves %s on a title-only edit', (type) => {
+    const original = issueFormValues({ title: 'old', type })
+    expect(original.type).toBe(type)
+    const changes = changedIssueFields(original, { ...original, title: 'new' })
+    expect(changes).toStrictEqual({ title: 'new' })
+    expect(changedIssueFields(original, { ...original, type: 'another-type' })).toStrictEqual({ type: 'another-type' })
+  })
+
   it('distinguishes explicit clears from unchanged empty fields', () => {
     const empty = issueFormValues()
     const filled = { ...empty, labels: ['a'], parent: 'p', estimateMinutes: 45, workingNotes: 'one' }

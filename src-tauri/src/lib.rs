@@ -368,6 +368,19 @@ where
     }))
 }
 
+/// The project catalog is not a whitelist: preserve every nonblank bd type verbatim.
+fn deserialize_issue_type<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let name = String::deserialize(deserializer)
+        .map_err(|_| serde::de::Error::custom("issue_type must be a string"))?;
+    if name.trim().is_empty() {
+        return Err(serde::de::Error::custom("issue_type must not be empty"));
+    }
+    Ok(name)
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct BdRawIssue {
     pub id: String,
@@ -375,6 +388,7 @@ pub struct BdRawIssue {
     pub description: Option<String>,
     pub status: String,
     pub priority: i32,
+    #[serde(deserialize_with = "deserialize_issue_type")]
     pub issue_type: String,
     pub owner: Option<String>,
     pub assignee: Option<String>,
@@ -559,6 +573,19 @@ pub struct BdStatusesResponse {
     pub custom_statuses: Vec<BdStatus>,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+struct BdIssueType {
+    name: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct BdTypesResponse {
+    core_types: Vec<BdIssueType>,
+    system_types: Vec<BdIssueType>,
+    #[serde(default)]
+    custom_types: Vec<String>,
+}
+
 // ============================================================================
 // Options structs for commands
 // ============================================================================
@@ -648,15 +675,6 @@ fn priority_to_number(priority: &str) -> String {
         }
     }
     "3".to_string()
-}
-
-fn normalize_issue_type(issue_type: &str) -> String {
-    let valid_types = ["bug", "task", "feature", "epic", "chore", "spike", "story", "milestone"];
-    if valid_types.contains(&issue_type) {
-        issue_type.to_string()
-    } else {
-        "task".to_string()
-    }
 }
 
 fn normalize_issue_status(status: &str) -> String {
@@ -776,7 +794,7 @@ fn transform_issue(raw: BdRawIssue) -> Issue {
         id: raw.id,
         title: raw.title,
         description: raw.description.unwrap_or_default(),
-        issue_type: normalize_issue_type(&raw.issue_type),
+        issue_type: raw.issue_type,
         status: normalize_issue_status(&raw.status),
         priority: priority_to_string(raw.priority),
         assignee: raw.assignee,
@@ -874,8 +892,16 @@ fn transform_issue(raw: BdRawIssue) -> Issue {
     }
 }
 
-/// Parse issues with tolerance for malformed entries
-/// Returns all successfully parsed issues and logs failures
+/// Do not let tolerant parsing turn a missing required type into a successful partial read.
+fn require_issue_type(value: &serde_json::Value, context: &str) -> Result<(), String> {
+    if !value["issue_type"].as_str().is_some_and(|name| !name.trim().is_empty()) {
+        let id = value["id"].as_str().unwrap_or("unknown");
+        return Err(format!("[{context}] Issue {id}: missing or invalid issue_type"));
+    }
+    Ok(())
+}
+
+/// Parse issues with tolerance for other malformed entries, logging failures.
 fn parse_issues_tolerant(output: &str, context: &str) -> Result<Vec<BdRawIssue>, String> {
     // First try strict parsing
     if let Ok(issues) = serde_json::from_str::<Vec<BdRawIssue>>(output) {
@@ -900,6 +926,7 @@ fn parse_issues_tolerant(output: &str, context: &str) -> Result<Vec<BdRawIssue>,
     let mut failed_count = 0;
 
     for (i, obj) in arr.iter().enumerate() {
+        require_issue_type(obj, context)?;
         let obj_str = serde_json::to_string(obj).unwrap_or_default();
         match serde_json::from_str::<BdRawIssue>(&obj_str) {
             Ok(issue) => issues.push(issue),
@@ -971,6 +998,7 @@ fn parse_issues_jsonl_tolerant(output: &str, context: &str) -> Result<Vec<BdRawI
             _ => {}
         }
 
+        require_issue_type(&value, context)?;
         let id_for_log = value.get("id").and_then(|v| v.as_str()).unwrap_or("unknown").to_string();
         match serde_json::from_value::<BdRawIssue>(value) {
             Ok(issue) => issues.push(issue),
@@ -3468,10 +3496,7 @@ async fn bd_count(options: CwdOptions) -> Result<CountResult, String> {
     let mut last_updated: Option<String> = None;
 
     for issue in &raw_issues {
-        let issue_type = issue.issue_type.to_lowercase();
-        if by_type.contains_key(&issue_type) {
-            *by_type.get_mut(&issue_type).unwrap() += 1;
-        }
+        *by_type.entry(issue.issue_type.clone()).or_default() += 1;
 
         let priority_key = format!("p{}", issue.priority);
         if by_priority.contains_key(&priority_key) {
@@ -3524,6 +3549,26 @@ async fn bd_statuses(options: CwdOptions) -> Result<BdStatusesResponse, String> 
 }
 
 #[tauri::command]
+async fn bd_types(options: CwdOptions) -> Result<BdTypesResponse, String> {
+    let output = execute_bd("types", &[], options.cwd.as_deref())?;
+    serde_json::from_str(&output)
+        .map_err(|e| format!("Failed to parse issue types: {e}"))
+}
+
+/// bd show returns a single object or an array. A malformed issue is not a missing issue.
+fn parse_shown_issue(output: &str) -> Result<Option<Issue>, String> {
+    let result: serde_json::Value = serde_json::from_str(output)
+        .map_err(|e| format!("Failed to parse issue: {e}"))?;
+    let issue = match result {
+        serde_json::Value::Array(items) => items.into_iter().next(),
+        object => Some(object),
+    };
+    issue.map(serde_json::from_value::<BdRawIssue>).transpose()
+        .map(|raw| raw.map(transform_issue))
+        .map_err(|e| format!("Failed to parse issue: {e}"))
+}
+
+#[tauri::command]
 async fn bd_show(id: String, options: CwdOptions) -> Result<Option<Issue>, String> {
     log_info!("[bd_show] Called for issue: {} with cwd: {:?}", id, options.cwd);
 
@@ -3550,23 +3595,12 @@ async fn bd_show(id: String, options: CwdOptions) -> Result<Option<Issue>, Strin
         return Ok(None);
     }
 
-    // bd show can return either a single object or an array
-    let result: serde_json::Value = serde_json::from_str(trimmed)
-        .map_err(|e| {
-            log_error!("[bd_show] Failed to parse JSON for {}: {}", id, e);
-            format!("Failed to parse issue: {}", e)
-        })?;
-
-    let raw_issue: Option<BdRawIssue> = if result.is_array() {
-        result.as_array()
-            .and_then(|arr| arr.first())
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-    } else {
-        serde_json::from_value(result).ok()
-    };
-
-    log_info!("[bd_show] Issue {} found: {}", id, raw_issue.is_some());
-    Ok(raw_issue.map(transform_issue))
+    let issue = parse_shown_issue(trimmed).map_err(|e| {
+        log_error!("[bd_show] Issue {}: {}", id, e);
+        format!("Issue {id}: {e}")
+    })?;
+    log_info!("[bd_show] Issue {} found: {}", id, issue.is_some());
+    Ok(issue)
 }
 
 #[tauri::command]
@@ -5951,6 +5985,7 @@ pub fn run() {
             bd_ready,
             bd_status,
             bd_statuses,
+            bd_types,
             bd_show,
             bd_create,
             get_logging_enabled,
@@ -6090,6 +6125,77 @@ mod tests {
             assert!(issues[2].metadata.is_none());
             assert!(issues[3].metadata.is_none());
         }
+    }
+
+    #[test]
+    fn issue_types_survive_list_export_and_show_with_all_metadata_formats() {
+        for name in ["decision", "proposal", "Unknown-Case", "bug"] {
+            let mut issue: serde_json::Value = serde_json::from_str(&make_issue_line("lab-1")).unwrap();
+            issue["issue_type"] = serde_json::json!(name);
+            for metadata in [
+                Some(serde_json::json!({"key": 1})),
+                Some(serde_json::json!("legacy")),
+                Some(serde_json::Value::Null),
+                None,
+            ] {
+                if let Some(value) = metadata {
+                    issue["metadata"] = value;
+                } else {
+                    issue.as_object_mut().unwrap().remove("metadata");
+                }
+                let object = issue.to_string();
+                let array = format!("[{object}]");
+                for rows in [
+                    parse_issues_tolerant(&array, "list").unwrap(),
+                    parse_issues_jsonl_tolerant(&object, "export").unwrap(),
+                ] {
+                    assert_eq!(rows.len(), 1);
+                    assert_eq!(transform_issue(rows.into_iter().next().unwrap()).issue_type, name);
+                }
+                for output in [&array, &object] {
+                    assert_eq!(parse_shown_issue(output).unwrap().unwrap().issue_type, name);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn missing_or_blank_issue_type_is_a_read_error_not_a_task_or_not_found() {
+        let mut issue: serde_json::Value = serde_json::from_str(&make_issue_line("lab-invalid")).unwrap();
+        issue.as_object_mut().unwrap().remove("issue_type");
+        for value in [None, Some(""), Some("  ")] {
+            if let Some(name) = value {
+                issue["issue_type"] = serde_json::json!(name);
+            }
+            let object = issue.to_string();
+            let array = format!("[{object}]");
+            for error in [
+                parse_issues_tolerant(&array, "list").unwrap_err(),
+                parse_issues_jsonl_tolerant(&object, "export").unwrap_err(),
+                parse_shown_issue(&object).unwrap_err(),
+                parse_shown_issue(&array).unwrap_err(),
+            ] {
+                assert!(error.contains("issue_type"), "{error}");
+            }
+        }
+        assert!(parse_shown_issue("[]").unwrap().is_none());
+    }
+
+    #[test]
+    fn bd_types_requires_named_core_and_system_entries_but_not_custom_types() {
+        let mut value = serde_json::json!({
+            "core_types": [{"name": "decision", "description": "A decision"}],
+            "system_types": [{"name": "gate"}],
+        });
+        let types: BdTypesResponse = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(types.core_types[0].name, "decision");
+        assert_eq!(types.system_types[0].name, "gate");
+        assert!(types.custom_types.is_empty());
+        value["custom_types"] = serde_json::json!(["proposal"]);
+        let types: BdTypesResponse = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(types.custom_types, ["proposal"]);
+        value["system_types"] = serde_json::json!(["gate"]);
+        assert!(serde_json::from_value::<BdTypesResponse>(value).is_err());
     }
 
     #[test]
