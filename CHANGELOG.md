@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Issue details now show time estimates from bd, and new issues retain the specification ID entered in the form.
 - Issue details now load comments and reverse dependencies on bd 1.3.4+ and distinguish incomplete results from empty lists.
 - Projects with `.beads/redirect` open through bd without a migration prompt or a sync of the redirected database.
 - Deleting an issue no longer removes attachments of other issues missing from the bd list.

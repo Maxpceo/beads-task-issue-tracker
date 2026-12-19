@@ -404,6 +404,7 @@ pub struct BdRawIssue {
     pub comments: Option<Vec<BdRawComment>>,
     pub comments_omitted: Option<bool>,
     pub external_ref: Option<String>,
+    #[serde(alias = "estimated_minutes")]
     pub estimate: Option<i32>,
     pub design: Option<String>,
     pub acceptance_criteria: Option<String>,
@@ -5729,6 +5730,27 @@ exec "$BD_TEST_BINARY" "$@"
             assert_eq!(issues[1].metadata.as_ref(), Some(&legacy));
             assert!(issues[2].metadata.is_none());
             assert!(issues[3].metadata.is_none());
+        }
+    }
+
+    #[test]
+    fn estimate_minutes_survive_list_export_and_show() {
+        let mut issue: serde_json::Value = serde_json::from_str(&make_issue_line("lab-1")).unwrap();
+        issue.as_object_mut().unwrap().remove("estimate");
+        for field in [None, Some("estimate"), Some("estimated_minutes")] {
+            let mut row = issue.clone();
+            if let Some(key) = field {
+                row[key] = serde_json::json!(45);
+            }
+            let expected = field.map(|_| 45);
+            let array = format!("[{row}]");
+            for rows in [
+                parse_issues_tolerant(&array, "list").unwrap(),
+                parse_issues_jsonl_tolerant(&row.to_string(), "export").unwrap(),
+            ] {
+                assert_eq!(transform_issue(rows.into_iter().next().unwrap()).estimate_minutes, expected);
+            }
+            assert_eq!(parse_shown_issue(&array).unwrap().unwrap().estimate_minutes, expected);
         }
     }
 

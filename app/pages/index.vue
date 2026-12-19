@@ -783,6 +783,7 @@ const handleSaveIssue = async (payload: UpdateIssuePayload) => {
         acceptanceCriteria: payload.acceptanceCriteria,
         workingNotes: payload.workingNotes,
         parent: parentId || undefined,
+        specId: payload.specId,
       })
       if (result) {
         selectIssue(result)
