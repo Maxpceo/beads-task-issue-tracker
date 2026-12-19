@@ -4,10 +4,9 @@ Tauri v2 backend: IPC commands, bd CLI bridge, logging, Dolt sync. Frontend live
 
 ## bd Version Compatibility
 
-- **The app works with any bd version** — the Rust backend auto-detects the installed bd version via `parse_bd_version()` and adapts behavior through version-gated helpers (`supports_daemon_flag()`, `uses_jsonl_files()`, `supports_list_all_flag()`, `supports_delete_hard_flag()`, `uses_dolt_backend()`, `project_uses_dolt()`). All helpers handle both `major == 0` (pre-1.0) and `major >= 1` (1.x+) correctly.
-- **bd 0.57+ uses a self-managing Dolt server** — `dolt sql-server` starts automatically on first command, no manual lifecycle management needed. This resolved the regressions from bd 0.50–0.56 that we reported in [upstream issue #2050](https://github.com/steveyegge/beads/issues/2050) (now closed/fixed).
-- **JSONL stays in sync automatically** — bd 0.57+ has auto-flush (Dolt → `issues.jsonl` after each mutation, 5s debounce) and auto-import (JSONL → Dolt when file is newer). No manual export or sync hooks needed.
-- For projects with a Dolt remote, use `bd dolt pull` and `bd dolt push`. Legacy JSONL projects share tracked data through Git.
+- `parse_bd_version()` identifies the CLI version, not the project storage format. Check flags and JSON responses against the target binary. See the [compatibility audit](../_bmad-output/research-bd-integration/audit.md) for version-specific examples.
+- Dolt may run embedded or use a server. Embedded projects can have no `issues.jsonl`, or a stale export. Do not rely on a server process, automatic JSONL import/export or a fixed flush interval.
+- Check `bd sync --help` on the target version before relying on `sync`. In bd 1.3.4 it synchronizes with a Dolt remote, not a local JSONL file. Reading a project must not trigger remote synchronization or a schema upgrade.
 
 ### bd Backward Compatibility
 
@@ -71,7 +70,7 @@ A background thread waits with `wait_time` equal to the **remaining `min_interva
 
 ### Emit semantics
 
-`emit_beads_changed` **invalidates POLL_MEMO** (removes the project key) **before** emitting so the frontend follow-up poll does not return a memo keyed by unchanged JSONL mtime while Dolt writes `.dolt/*` first. `beads-changed` carries only `{ path: project_path }`. The frontend (`useChangeDetection.ts`) responds by **re-fetching the entire project**. Intermediate states during a burst are never delivered.
+`emit_beads_changed` removes the project's `POLL_MEMO` entry **before** emitting `beads-changed` with `{ path: project_path }`. This invalidates cached data even when a Dolt write leaves the JSONL timestamp unchanged. Events signal a refresh, not a list of individual edits.
 
 ### Watch mode
 
@@ -96,9 +95,7 @@ Log line examples:
 
 ### Interaction with TS-side cooldown
 
-Frontend `SELF_TRIGGER_COOLDOWN_MS` (500 ms, `useChangeDetection.ts`) guards against mtime-echo from the app's own `bdCheckChanged()` polls. These two layers are independent: Rust coalesces bursts before the event reaches TS; the TS cooldown suppresses self-triggered re-polls.
-
-When `useChangeDetection` handles a `beads-changed` watcher event it calls `pollForChanges({ skipMtimeCheck: true })`. This bypasses the `LAST_KNOWN_MTIME` gate in `bd_poll_data` and removes the cached `POLL_MEMO` entry for the project before spawning `bd list`. The fix ensures that Dolt's 5-second auto-flush window (which writes to `.dolt/*` before updating `issues.jsonl`) no longer causes watcher-triggered polls to see stale mtime data and silently skip the fetch. Additionally, `bd_poll_data` now snapshots the file mtime **before** spawning `bd list` (entry-time mtime), so external writes that land during the subprocess window are not masked as "already seen" in subsequent polls. Self-write mtime-echo suppression via `SELF_TRIGGER_COOLDOWN_MS` remains intact — it applies only after local CRUD operations, not after every poll cycle.
+`notifySelfWrite()` arms `SELF_TRIGGER_COOLDOWN_MS` in `useChangeDetection.ts` after local writes, not after every poll. When a watcher event reaches `onChanged` in `app/pages/index.vue`, it sets `skipMtimeCheck` and calls `requestImmediatePoll()`. The next poll skips its initial `bdCheckChanged()` call. Rust's `bd_poll_data` captures the timestamp before running the CLI, while the frontend calls `bdCheckChanged()` again after fetching the data.
 
 ## Tauri MCP
 
