@@ -24,6 +24,17 @@ describe('useIssueTypes', () => {
     cliBinary = ref('bd')
   })
 
+  it('keeps system records in filters and editors but not new issue choices', async () => {
+    const system = ['message', 'molecule', 'gate', 'event']
+    vi.mocked(invoke).mockResolvedValueOnce({
+      ...catalog, system_types: system.map(name => ({ name })), custom_types: ['proposal'],
+    })
+    const { useIssueTypes } = await import('~/composables/useIssueTypes')
+    expect(useIssueTypes().creatableTypes.value).toEqual(['task', 'decision', 'proposal'])
+    expect(useIssueTypes().issueTypes.value).toEqual(expect.arrayContaining(system))
+    for (const type of system) expect(useIssueTypes(() => type).issueTypes.value).toContain(type)
+  })
+
   it('shares all three groups by name but keeps an unlisted type local to its editor', async () => {
     vi.mocked(invoke).mockResolvedValueOnce({ ...catalog, custom_types: ['proposal', 'decision'] })
     const { useIssueTypes } = await import('~/composables/useIssueTypes')

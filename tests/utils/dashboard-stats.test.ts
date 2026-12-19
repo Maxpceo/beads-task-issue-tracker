@@ -21,6 +21,12 @@ function makeIssue(overrides: Partial<Issue> = {}): Issue {
 }
 
 describe('computeStatsFromIssues', () => {
+  it('ignores system rows in every KPI and chart while retaining project types', () => {
+    const tasks = [makeIssue(), makeIssue({ type: 'proposal' })]
+    const records = ['message', 'molecule', 'gate', 'event'].map(type => makeIssue({ type, priority: 'p0' }))
+    expect(computeStatsFromIssues([...tasks, ...records])).toEqual(computeStatsFromIssues(tasks))
+  })
+
   it('returns zeroed stats for empty array', () => {
     const stats = computeStatsFromIssues([])
     expect(stats.total).toBe(0)

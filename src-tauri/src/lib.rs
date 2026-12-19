@@ -1321,20 +1321,37 @@ fn supports_list_all_flag() -> bool {
     }
 }
 
-/// Returns true if `bd export` (JSONL) is supported and should be used.
-/// `bd export` returns all fields including design/notes/acceptance_criteria/comments.
-/// - bd >= 1.0: YES (JSONL with full fields)
-/// - bd < 1.0 (major == 0): NO (use `bd list --json`)
-/// - br (any version): YES (br supports JSONL export)
-/// - unknown: NO (safe default — fall back to `bd list`)
-fn supports_bd_export() -> bool {
-    should_use_export(get_cli_client_info())
+/// Verified on bd 1.3.4 and 1.4.0: export omits message even with --include-infra.
+fn system_list_flags(info: Option<(CliClient, u32, u32, u32)>) -> &'static [&'static str] {
+    match info {
+        Some((CliClient::Bd, major, minor, patch)) if (major, minor, patch) >= (1, 3, 4) =>
+            &["--include-gates", "--include-infra"],
+        _ => &[],
+    }
+}
+
+fn all_issue_args() -> Vec<String> {
+    let mut args = vec!["--all".to_string(), "--limit=0".to_string()];
+    args.extend(system_list_flags(get_cli_client_info()).iter().map(|s| s.to_string()));
+    args
+}
+
+/// bd 1.3.x list has counts only. Keep list membership and enrich search text by ID.
+fn merge_list_comments(issues: &mut [BdRawIssue], exported: Vec<BdRawIssue>) {
+    let mut comments: HashMap<_, _> = exported.into_iter()
+        .filter_map(|row| row.comments.map(|comments| (row.id, comments)))
+        .collect();
+    for issue in issues {
+        if issue.comments.is_none() {
+            issue.comments = comments.remove(&issue.id);
+        }
+    }
 }
 
 /// Pure helper for unit-testing — takes client info directly.
 fn should_use_export(info: Option<(CliClient, u32, u32, u32)>) -> bool {
     match info {
-        Some((CliClient::Bd, major, _, _)) => major >= 1,
+        Some((CliClient::Bd, major, _, _)) => major >= 1 && system_list_flags(info).is_empty(),
         Some((CliClient::Br, _, _, _)) => true,
         _ => false,
     }
@@ -2440,7 +2457,7 @@ async fn bd_poll_data(cwd: Option<String>) -> Result<PollData, String> {
         // --- Single-spawn path (bd >= 0.55, Dolt or JSONL) ---
         // Eliminates the old `bd ready` spawn entirely; readiness computed in-process.
         let t_spawn = std::time::Instant::now();
-        let all_output = execute_bd("list", &["--all".to_string(), "--limit=0".to_string()], cwd_ref)?;
+        let all_output = execute_bd("list", &all_issue_args(), cwd_ref)?;
         spawn_ms += t_spawn.elapsed().as_millis();
 
         let t_parse = std::time::Instant::now();
@@ -2868,7 +2885,7 @@ async fn bd_list(options: ListOptions) -> Result<Vec<Issue>, String> {
     }
     if let Some(ref priorities) = options.priority {
         if !priorities.is_empty() {
-            let nums: Vec<String> = priorities.iter().map(|p| priority_to_number(p)).collect();
+            let nums: Vec<String> = priorities.iter().map(|p| priority_to_number(&p.to_ascii_lowercase())).collect();
             args.push(format!("--priority={}", nums.join(",")));
         }
     }
@@ -2876,10 +2893,10 @@ async fn bd_list(options: ListOptions) -> Result<Vec<Issue>, String> {
         args.push(format!("--assignee={}", assignee));
     }
 
-    // bd >= 1.0 (or br any version): use `bd export` — returns JSONL with all fields
-    // including design/notes/acceptance_criteria/comments. Apply filters on Rust side.
-    if supports_bd_export() {
-        log_info!("[bd_list] export path (bd>=1.0 or br) — using bd export for full fields");
+    // Keep the full-field JSONL path for older bd 1.x and br.
+    let client = get_cli_client_info();
+    if should_use_export(client) {
+        log_info!("[bd_list] using bd export for full fields");
         let output = execute_bd("export", &[], options.cwd.as_deref())?;
         let raw_issues = parse_issues_jsonl_tolerant(&output, "bd_list_export")?;
         let filtered = apply_list_filters(raw_issues, &options);
@@ -2889,10 +2906,20 @@ async fn bd_list(options: ListOptions) -> Result<Vec<Issue>, String> {
 
     // Always disable limit to get all issues (bd defaults to 50)
     args.push("--limit=0".to_string());
-
+    args.extend(system_list_flags(client).iter().map(|s| s.to_string()));
+    let list_comments = matches!(client, Some((CliClient::Bd, major, minor, _)) if (major, minor) >= (1, 4));
+    if list_comments {
+        args.push("--include-comments".to_string());
+    }
     let output = execute_bd("list", &args, options.cwd.as_deref())?;
 
-    let raw_issues = parse_issues_tolerant(&output, "bd_list")?;
+    let mut raw_issues = parse_issues_tolerant(&output, "bd_list")?;
+    if !list_comments && !system_list_flags(client).is_empty()
+        && raw_issues.iter().any(|row| row.comment_count.unwrap_or(0) > 0)
+    {
+        let exported = execute_bd("export", &[], options.cwd.as_deref())?;
+        merge_list_comments(&mut raw_issues, parse_issues_jsonl_tolerant(&exported, "bd_list_comments")?);
+    }
 
     log_info!("[bd_list] list path: Found {} issues", raw_issues.len());
     Ok(raw_issues.into_iter().map(transform_issue).collect())
@@ -2905,7 +2932,7 @@ async fn bd_count(options: CwdOptions) -> Result<CountResult, String> {
 
     // Fetch all issues: single --all call for bd >= 0.55, fallback to 2 calls for older versions
     let raw_issues = if supports_list_all_flag() {
-        let all_output = execute_bd("list", &["--all".to_string(), "--limit=0".to_string()], options.cwd.as_deref())?;
+        let all_output = execute_bd("list", &all_issue_args(), options.cwd.as_deref())?;
         parse_issues_tolerant(&all_output, "bd_count_all")?
     } else {
         let open_output = execute_bd("list", &["--limit=0".to_string()], options.cwd.as_deref())?;
@@ -2935,15 +2962,18 @@ async fn bd_count(options: CwdOptions) -> Result<CountResult, String> {
     let mut last_updated: Option<String> = None;
 
     for issue in &raw_issues {
+        // Change detection covers every row, but task breakdowns exclude system records.
+        if last_updated.is_none() || issue.updated_at > *last_updated.as_ref().unwrap() {
+            last_updated = Some(issue.updated_at.clone());
+        }
+        if matches!(issue.issue_type.as_str(), "message" | "molecule" | "gate" | "event") {
+            continue;
+        }
         *by_type.entry(issue.issue_type.clone()).or_default() += 1;
 
         let priority_key = format!("p{}", issue.priority);
         if by_priority.contains_key(&priority_key) {
             *by_priority.get_mut(&priority_key).unwrap() += 1;
-        }
-
-        if last_updated.is_none() || issue.updated_at > *last_updated.as_ref().unwrap() {
-            last_updated = Some(issue.updated_at.clone());
         }
     }
 
@@ -5531,8 +5561,32 @@ exec "$BD_TEST_BINARY" "$@"
     }
 
     #[test]
-    fn test_should_use_export_bd_major2_true() {
-        assert!(should_use_export(Some((CliClient::Bd, 2, 0, 0))));
+    fn system_records_use_list_only_on_supported_bd() {
+        for version in [(1, 3, 4), (1, 4, 0), (2, 0, 0)] {
+            let client = Some((CliClient::Bd, version.0, version.1, version.2));
+            assert!(!should_use_export(client));
+            assert_eq!(system_list_flags(client), &["--include-gates", "--include-infra"]);
+        }
+        for client in [Some((CliClient::Bd, 1, 3, 3)), Some((CliClient::Br, 1, 4, 0))] {
+            assert!(should_use_export(client));
+            assert!(system_list_flags(client).is_empty());
+        }
+        assert!(system_list_flags(None).is_empty());
+    }
+
+    #[test]
+    fn comment_enrichment_preserves_list_membership() {
+        let mut rows = vec![
+            make_raw_issue("message", "open", "message", 2, None),
+            make_raw_issue("task", "open", "task", 2, None),
+        ];
+        let mut task = make_raw_issue("task", "open", "task", 2, None);
+        task.comments = Some(serde_json::from_str(
+            r#"[{"id":"c","author":"Lab","text":"needle","created_at":"2026-01-01"}]"#
+        ).unwrap());
+        merge_list_comments(&mut rows, vec![task]);
+        assert_eq!(rows[0].issue_type, "message");
+        assert_eq!(rows[1].comments.as_ref().unwrap()[0].text.as_deref(), Some("needle"));
     }
 
     #[test]

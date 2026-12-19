@@ -1,6 +1,12 @@
 /** bd may return project-defined types, including names no longer in its catalog. */
 export type IssueType = string
 export const LEGACY_ISSUE_TYPES = ['bug', 'task', 'feature', 'epic', 'chore', 'spike', 'story', 'milestone'] as const
+
+/** System records remain browsable but aren't tasks for creation or reporting. */
+export function isSystemIssueType(type: IssueType): boolean {
+  return ['message', 'molecule', 'gate', 'event'].includes(type)
+}
+
 export type BuiltInStatus = 'open' | 'in_progress' | 'blocked' | 'closed' | 'deferred' | 'pinned' | 'hooked'
 export type IssueStatus = BuiltInStatus | (string & {})
 export type IssuePriority = 'p0' | 'p1' | 'p2' | 'p3' | 'p4'

@@ -2,7 +2,7 @@ import { computed, shallowRef, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { useBeadsPath } from '~/composables/useBeadsPath'
 import { useCliClient } from '~/composables/useCliClient'
-import { LEGACY_ISSUE_TYPES, type IssueType } from '~/types/issue'
+import { isSystemIssueType, LEGACY_ISSUE_TYPES, type IssueType } from '~/types/issue'
 import { logFrontend } from '~/utils/bd-api'
 
 interface BdTypesResponse {
@@ -45,5 +45,6 @@ export function useIssueTypes(currentType?: () => IssueType | undefined) {
     const current = currentType?.()
     return current && !names.includes(current) ? [...names, current] : names
   })
-  return { issueTypes }
+  const creatableTypes = computed(() => projectTypes.value.filter(type => !isSystemIssueType(type)))
+  return { issueTypes, creatableTypes }
 }

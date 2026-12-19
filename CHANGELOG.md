@@ -7,7 +7,8 @@
 - Projects with `.beads/redirect` open through bd without a migration prompt or a sync of the redirected database.
 - Deleting an issue no longer removes attachments of other issues missing from the bd list.
 - Dolt schema refusals now show both versions and the need for an external backup. Legacy migration no longer deletes data or retries via `init` and `import`.
-- Issues retain their original bd type instead of appearing as `task`. The editor and both filters now offer the active project’s core, system, and custom types.
+- Issues retain their original bd type instead of appearing as `task`. Both filters and the editor use the active project’s type catalog.
+- System records stay visible across refreshes on bd 1.3.4+ without appearing in the new issue form or task statistics.
 - Issue edits now send only changed fields, preserving unrelated external updates and using the correct notes clearing command for each bd version.
 - Rejected or unconfirmed issue edits now keep the draft open and show the error instead of reporting success.
 

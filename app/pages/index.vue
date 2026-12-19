@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Issue, IssueStatus, UpdateIssuePayload } from '~/types/issue'
+import { isSystemIssueType, type Issue, type IssueStatus, type UpdateIssuePayload } from '~/types/issue'
 import { isIssueBlocked, isStatusSetEqual, resolveKpiFilter, type KpiFilter, type KpiStatusSets } from '~/utils/issue-helpers'
 import { REVIEW_CHAIN_STATUSES, computeActiveStatuses, computeInProgressKpiStatuses, computeFrozenKpiStatuses, computeDoneStatuses } from '~/utils/workflow-statuses'
 import { logFrontend } from '~/utils/bd-api'
@@ -932,12 +932,12 @@ const availableEpics = computed(() => {
 
 // In-progress issues for dashboard sidebar
 const inProgressIssues = computed(() => {
-  return issues.value.filter(issue => issue.status === 'in_progress')
+  return issues.value.filter(issue => issue.status === 'in_progress' && !isSystemIssueType(issue.type))
 })
 
 // Blocked issues for dashboard sidebar (explicit blocked status + dependency-blocked)
 const blockedIssues = computed(() => {
-  return issues.value.filter(issue => isIssueBlocked(issue))
+  return issues.value.filter(issue => !isSystemIssueType(issue.type) && isIssueBlocked(issue))
 })
 
 // Pinned issues

@@ -234,9 +234,10 @@ export function useIssues() {
 
       pruneClosedBlockers(newIssues)
 
-      // Only update if data actually changed (compare by serialization)
-      const currentSignature = JSON.stringify(issues.value.map(i => i.id + i.updatedAt))
-      const newSignature = JSON.stringify(newIssues.map(i => i.id + i.updatedAt))
+      // A manual read can supply searchable comments missing from the same poll revision.
+      const signature = (i: Issue) => [i.id, i.updatedAt, i.comments?.length ?? 0]
+      const currentSignature = JSON.stringify(issues.value.map(signature))
+      const newSignature = JSON.stringify(newIssues.map(signature))
 
       if (currentSignature !== newSignature) {
         // Detect status transitions and deletions (skip initial load and project switches)

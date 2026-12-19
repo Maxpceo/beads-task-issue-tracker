@@ -78,7 +78,7 @@ watch(
   { immediate: true }
 )
 
-const { issueTypes } = useIssueTypes(() => props.isNew ? undefined : props.issue?.type)
+const { issueTypes, creatableTypes } = useIssueTypes(() => props.isNew ? undefined : props.issue?.type)
 
 const statusOptions = computed<{ value: IssueStatus; label: string }[]>(() => [
   { value: 'open', label: t('issues.statusLabels.open') },
@@ -168,7 +168,7 @@ const attachFile = async () => {
             </SelectTrigger>
             <SelectContent>
               <SelectItem
-                v-for="type in issueTypes"
+                v-for="type in (isNew ? creatableTypes : issueTypes)"
                 :key="type"
                 :value="type"
                 class="text-xs"

@@ -75,6 +75,19 @@ describe('fetchStats — stale-path guard', () => {
     vi.mocked(computeStatsFromIssues).mockClear()
   })
 
+  it('removes system records from both Ready sources without recomputing eligibility', async () => {
+    const { fetchStats, updateFromPollData, readyIssues, stats } = useDashboard()
+    const task = makeIssue('ordinary')
+    const event = { ...makeIssue('system'), type: 'event' }
+    const rows = [task, event]
+    await fetchStats(rows, Promise.resolve(rows))
+    expect(readyIssues.value).toEqual([task])
+    expect(stats.value?.ready).toBe(1)
+    updateFromPollData(rows, [event])
+    expect(readyIssues.value).toEqual([])
+    expect(stats.value?.ready).toBe(0)
+  })
+
   // Race success-path: path changes after bdReady resolves — readyIssues must not be overwritten
   it('does not write readyIssues when path changes mid-flight', async () => {
     const { promise: ipcPromise, resolve: resolveReady } = makeDeferred<Issue[]>()

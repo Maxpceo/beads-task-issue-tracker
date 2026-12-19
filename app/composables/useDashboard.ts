@@ -1,4 +1,4 @@
-import type { Issue, DashboardStats } from '~/types/issue'
+import { isSystemIssueType, type Issue, type DashboardStats } from '~/types/issue'
 import { bdReady, logFrontend } from '~/utils/bd-api'
 import { computeStatsFromIssues } from '~/utils/issue-helpers'
 import { useStatuses } from '~/composables/useStatuses'
@@ -37,9 +37,6 @@ export function useDashboard() {
     const pathAtStart = beadsPath.value
 
     try {
-      // Preserve current ready count to avoid flash
-      const currentReady = stats.value?.ready ?? 0
-
       // Use prefetched ready data if available, otherwise fetch now
       const readyData = prefetchedReady
         ? await prefetchedReady
@@ -53,11 +50,7 @@ export function useDashboard() {
       // Compute stats from issues only after the path-guard — otherwise a stale
       // call from an old project would overwrite the current project's stats
       // before bailing out.
-      stats.value = computeStatsFromIssues(excludeSystemLabels(issues ?? []), statuses.value)
-      stats.value.ready = currentReady
-
-      readyIssues.value = readyData || []
-      stats.value.ready = readyIssues.value.length
+      updateFromPollData(issues ?? [], readyData)
     } catch (e) {
       if (beadsPath.value !== pathAtStart) {
         const msg = e instanceof Error ? e.message : String(e)
@@ -78,7 +71,7 @@ export function useDashboard() {
    */
   const updateFromPollData = (issues: Issue[], readyData: Issue[]) => {
     stats.value = computeStatsFromIssues(excludeSystemLabels(issues), statuses.value)
-    readyIssues.value = readyData || []
+    readyIssues.value = (readyData ?? []).filter(issue => !isSystemIssueType(issue.type))
     stats.value.ready = readyIssues.value.length
   }
 

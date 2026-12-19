@@ -2,7 +2,7 @@
  * Pure helper functions for issue data manipulation.
  * Extracted from useIssues composable for testability.
  */
-import { LEGACY_ISSUE_TYPES } from '~/types/issue'
+import { isSystemIssueType, LEGACY_ISSUE_TYPES } from '~/types/issue'
 import type { Issue, DashboardStats, IssuePriority, IssueStatus, ChildIssue } from '~/types/issue'
 import type { StatusMeta } from '~/composables/useStatuses'
 import type { IssueGroup } from '~/composables/useIssues'
@@ -612,7 +612,7 @@ export function groupIssues(
  */
 export function computeStatsFromIssues(issues: Issue[], statuses?: StatusMeta[]): DashboardStats {
   const stats: DashboardStats = {
-    total: issues.length,
+    total: 0,
     open: 0,
     inProgress: 0,
     inReview: 0,
@@ -636,6 +636,8 @@ export function computeStatsFromIssues(issues: Issue[], statuses?: StatusMeta[])
   const doneSet = useCategoryMode ? new Set(computeDoneStatuses(statuses!)) : null
 
   for (const issue of issues) {
+    if (isSystemIssueType(issue.type)) continue
+    stats.total++
     if (isIssueWorkflow(issue)) {
       stats.workflow++
     }
@@ -669,8 +671,6 @@ export function computeStatsFromIssues(issues: Issue[], statuses?: StatusMeta[])
       stats.byPriority[issue.priority]++
     }
   }
-
-  stats.total = issues.length
 
   return stats
 }

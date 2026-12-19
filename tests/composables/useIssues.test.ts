@@ -356,6 +356,16 @@ describe('fetchIssues — stale-path guard', () => {
     vi.mocked(bdList).mockReset()
   })
 
+  it('accepts searchable comment bodies for an unchanged poll revision', async () => {
+    const { fetchIssues, issues } = useIssues()
+    const issue = makeIssue('a-1')
+    const comments = [{ id: 'c', author: 'Lab', content: 'needle', createdAt: issue.createdAt }]
+    vi.mocked(bdList).mockResolvedValueOnce([issue]).mockResolvedValueOnce([{ ...issue, comments }])
+    await fetchIssues()
+    await fetchIssues()
+    expect(issues.value[0]?.comments).toEqual(comments)
+  })
+
   it('returns without mutating issues when path changes mid-flight', async () => {
     const { promise: ipcPromise, resolve: resolveList } = makeDeferred<Issue[]>()
     vi.mocked(bdList).mockReturnValue(ipcPromise)
