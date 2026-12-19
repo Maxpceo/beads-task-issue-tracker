@@ -7,7 +7,7 @@ import {
 
 const props = defineProps<{
   title: string
-  value: number
+  value: number | null
   color?: string
   active?: boolean
   tooltip?: string
@@ -71,6 +71,7 @@ const neonTitleStyle = computed(() => {
             : 'bg-secondary/30 border border-border/50 hover:bg-secondary/50'
         ]"
         :style="isNeon ? neonStyle : {}"
+        :disabled="value === null"
         @click="$emit('click')"
       >
         <div
@@ -81,7 +82,7 @@ const neonTitleStyle = computed(() => {
           {{ title }}
         </div>
         <div class="text-lg font-bold" :style="color ? { color } : {}">
-          {{ value }}
+          {{ value ?? '—' }}
         </div>
       </button>
     </TooltipTrigger>
@@ -97,6 +98,7 @@ const neonTitleStyle = computed(() => {
         : 'bg-secondary/30 border border-border/50 hover:bg-secondary/50'
     ]"
     :style="isNeon ? neonStyle : {}"
+    :disabled="value === null"
     @click="$emit('click')"
   >
     <div
@@ -107,7 +109,7 @@ const neonTitleStyle = computed(() => {
       {{ title }}
     </div>
     <div class="text-lg font-bold" :style="color ? { color } : {}">
-      {{ value }}
+      {{ value ?? '—' }}
     </div>
   </button>
 </template>

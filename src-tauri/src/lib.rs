@@ -33,8 +33,6 @@ struct PollCacheEntry {
     raw_closed: Vec<BdRawIssue>,
     raw_ready: Vec<BdRawIssue>,
     captured_at: std::time::Instant,
-    /// Poll invocation counter for verbose sanity-check throttling (every Nth poll).
-    sanity_poll_count: u64,
 }
 
 /// Per-project in-process memo: cwd → PollCacheEntry.
@@ -45,9 +43,6 @@ static POLL_MEMO: LazyLock<Mutex<HashMap<String, PollCacheEntry>>> =
 /// Hard TTL for POLL_MEMO entries — even if mtime appears unchanged, force refresh
 /// after this many seconds (safety net for low-resolution FS clocks).
 const POLL_MEMO_TTL_SECS: u64 = 60;
-
-/// Shared empty status map — avoids `HashMap::new()` allocation per poll.
-static EMPTY_STATUS_MAP: LazyLock<HashMap<String, String>> = LazyLock::new(HashMap::new);
 
 // Tracks projects for which we've already logged a Dolt cold-start timing.
 // Used by [`bd_poll_data`] to emit `[perf:dolt_coldstart]` only on the first
@@ -2181,7 +2176,9 @@ pub struct PollData {
     #[serde(rename = "closedIssues")]
     pub closed_issues: Vec<Issue>,
     #[serde(rename = "readyIssues")]
-    pub ready_issues: Vec<Issue>,
+    pub ready_issues: Option<Vec<Issue>>,
+    #[serde(rename = "readyError", skip_serializing_if = "Option::is_none")]
+    pub ready_error: Option<String>,
 }
 
 // ----------------------------------------------------------------------------
@@ -2194,6 +2191,8 @@ pub struct PollData {
 struct PollCacheFile {
     open_issues: Vec<BdRawIssue>,
     closed_issues: Vec<BdRawIssue>,
+    // Ignore pre-upgrade snapshots containing locally inferred readiness.
+    #[serde(rename = "cli_ready_issues")]
     ready_issues: Vec<BdRawIssue>,
 }
 
@@ -2304,96 +2303,22 @@ fn write_poll_cache(project_hash: &str, cache: &PollCacheFile) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// compute_ready_from — pure readiness filter (no bd spawn)
-// ---------------------------------------------------------------------------
-
-/// Resolve the category of a status name. Project-specific overrides win over
-/// the built-in table; unknowns default to "active" (conservative — user sees
-/// an extra ready issue rather than a missing one).
-///
-/// Built-in table mirrors `BUILTIN_FALLBACK` in `app/composables/useStatuses.ts`;
-/// "tombstone" is not a real bd status but appears in JSONL migrations, treated
-/// as "done" so it never blocks a ready issue.
-fn resolve_status_category<'a>(
-    status: &str,
-    custom_statuses: &'a HashMap<String, String>,
-) -> &'a str {
-    if let Some(cat) = custom_statuses.get(status) {
-        return cat.as_str();
-    }
-    match status {
-        "open"                                                     => "active",
-        "in_progress" | "blocked" | "hooked"
-            | "inreview"  | "simplified" | "reviewed" | "accepted" => "wip",
-        "deferred" | "pinned"                                      => "frozen",
-        "closed"   | "tombstone"                                   => "done",
-        _                                                          => "active",
+/// Keep legacy clients' arguments unchanged; the verified bd versions default to 100 rows.
+fn ready_args(info: Option<(CliClient, u32, u32, u32)>) -> Vec<String> {
+    match info {
+        Some((CliClient::Bd, major, minor, patch)) if (major, minor, patch) >= (1, 3, 4) =>
+            vec!["--limit=0".into()],
+        _ => vec![],
     }
 }
 
-/// Pure function: compute ready-set from already-fetched open issues.
-///
-/// Ready = status.category == "active" AND all blockers are closed/done.
-///
-/// A blocker is a dependency where `dependency_type` is `"blocks"` and the
-/// **depended-on** issue's status is NOT in a "done" category.  Because
-/// `bd_poll_data` does a single `list --all`, all issues (including blockers)
-/// are present in either `open_issues` (the slice passed in) or `closed_issues`.
-///
-/// `custom_statuses`: map of status_name → category for project-specific statuses.
-///   Pass an empty map to use only the built-in table.
-fn compute_ready_from(
-    open: &[BdRawIssue],
-    closed: &[BdRawIssue],
-    custom_statuses: &HashMap<String, String>,
-) -> Vec<BdRawIssue> {
-    // Build a status lookup: issue_id → status, covering all known issues.
-    // We only need this for blocker resolution.
-    let mut status_by_id: HashMap<&str, &str> = HashMap::with_capacity(open.len() + closed.len());
-    for issue in open.iter().chain(closed.iter()) {
-        status_by_id.insert(issue.id.as_str(), issue.status.as_str());
-    }
-
-    open.iter()
-        .filter(|issue| {
-            // Criterion 1: status must be in category "active"
-            let category = resolve_status_category(&issue.status, custom_statuses);
-            if category != "active" {
-                return false;
-            }
-
-            // Criterion 2: no open (non-done) blockers
-            let blockers = issue.dependencies.as_deref().unwrap_or(&[]);
-            for dep in blockers {
-                // Only "blocks" dependency type matters (this issue is blocked BY dep)
-                let dep_type = dep.dependency_type.as_deref().unwrap_or("");
-                if dep_type != "blocks" {
-                    continue;
-                }
-                // Find the blocker's current status
-                let blocker_id = dep.depends_on_id.as_deref()
-                    .or(dep.issue_id.as_deref())
-                    .unwrap_or("");
-                if blocker_id.is_empty() {
-                    continue;
-                }
-                let blocker_status = status_by_id.get(blocker_id).copied().unwrap_or("closed");
-                let blocker_category = resolve_status_category(blocker_status, custom_statuses);
-                if blocker_category != "done" {
-                    // Blocker is still open — issue is not ready
-                    return false;
-                }
-            }
-
-            true
-        })
-        .cloned()
-        .collect()
+/// A partial parse would silently change the set of ready IDs.
+fn read_ready(cwd: Option<&str>) -> Result<Vec<BdRawIssue>, String> {
+    let output = execute_bd("ready", &ready_args(get_cli_client_info()), cwd)?;
+    serde_json::from_str(&output).map_err(|e| format!("bd ready: {e}"))
 }
 
-/// Batched poll: sync once, then fetch all issues in 1 spawn (Dolt + bd >= 0.55)
-/// or 2 spawns (fallback). Ready-set computed in-process via `compute_ready_from`.
+/// Batched poll: sync once, then run list and ready sequentially.
 ///
 /// POLL_MEMO: if mtime hasn't changed since the last poll AND the entry hasn't
 /// expired (TTL 60s), returns the cached result with 0 bd spawns.
@@ -2445,10 +2370,12 @@ async fn bd_poll_data(cwd: Option<String>) -> Result<PollData, String> {
 
                 let issues_count = raw_open.len() + raw_closed.len() + raw_ready.len();
                 let t_transform = std::time::Instant::now();
+                let ready_count = raw_ready.len();
                 let result = PollData {
                     open_issues:   raw_open.into_iter().map(transform_issue).collect(),
                     closed_issues: raw_closed.into_iter().map(transform_issue).collect(),
-                    ready_issues:  raw_ready.into_iter().map(transform_issue).collect(),
+                    ready_issues: Some(raw_ready.into_iter().map(transform_issue).collect()),
+                    ready_error: None,
                 };
                 let transform_ms = t_transform.elapsed().as_millis();
                 let total_ms = t_total.elapsed().as_millis();
@@ -2460,7 +2387,7 @@ async fn bd_poll_data(cwd: Option<String>) -> Result<PollData, String> {
                 log_info!(
                     "[bd_poll_data] memo hit — {} open, {} closed, {} ready in {}ms",
                     result.open_issues.len(), result.closed_issues.len(),
-                    result.ready_issues.len(), total_ms
+                    ready_count, total_ms
                 );
                 return Ok(result);
             }
@@ -2481,9 +2408,7 @@ async fn bd_poll_data(cwd: Option<String>) -> Result<PollData, String> {
     let mut spawn_ms: u128 = 0;
     let mut parse_ms: u128 = 0;
 
-    let (raw_open, raw_closed, raw_ready) = if supports_list_all_flag() {
-        // --- Single-spawn path (bd >= 0.55, Dolt or JSONL) ---
-        // Eliminates the old `bd ready` spawn entirely; readiness computed in-process.
+    let (raw_open, raw_closed) = if supports_list_all_flag() {
         let t_spawn = std::time::Instant::now();
         let all_output = execute_bd("list", &all_issue_args(), cwd_ref)?;
         spawn_ms += t_spawn.elapsed().as_millis();
@@ -2497,33 +2422,35 @@ async fn bd_poll_data(cwd: Option<String>) -> Result<PollData, String> {
             });
         parse_ms += t_parse.elapsed().as_millis();
 
-        // Compute ready in-process — zero additional spawns
-        let t_ready = std::time::Instant::now();
-        let ready = compute_ready_from(&open, &closed, &EMPTY_STATUS_MAP);
-        let ready_ms = t_ready.elapsed().as_millis();
-        log_debug!(
-            "[perf:ready_computed] n={} computed_ms={}",
-            ready.len(), ready_ms
-        );
-
-        (open, closed, ready)
+        (open, closed)
     } else {
         // --- Fallback path (old bd / br / no --all flag) ---
         // Two spawns for list (open + closed), one for ready.
         let t_spawn = std::time::Instant::now();
         let open_output   = execute_bd("list", &["--limit=0".to_string()], cwd_ref)?;
         let closed_output = execute_bd("list", &["--status=closed".to_string(), "--limit=0".to_string()], cwd_ref)?;
-        let ready_output  = execute_bd("ready", &[], cwd_ref)?;
         spawn_ms += t_spawn.elapsed().as_millis();
 
         let t_parse = std::time::Instant::now();
         let open  = parse_issues_tolerant(&open_output,   "bd_poll_data_open")?;
         let closed = parse_issues_tolerant(&closed_output, "bd_poll_data_closed")?;
-        let ready  = parse_issues_tolerant(&ready_output,  "bd_poll_data_ready")?;
         parse_ms += t_parse.elapsed().as_millis();
 
-        (open, closed, ready)
+        (open, closed)
     };
+
+    let t_ready = std::time::Instant::now();
+    let raw_ready = match read_ready(cwd_ref) {
+        Ok(ready) => ready,
+        // Keep the list available but never cache a failed readiness query as an empty result.
+        Err(error) => return Ok(PollData {
+            open_issues: raw_open.into_iter().map(transform_issue).collect(),
+            closed_issues: raw_closed.into_iter().map(transform_issue).collect(),
+            ready_issues: None,
+            ready_error: Some(error),
+        }),
+    };
+    spawn_ms += t_ready.elapsed().as_millis();
 
     log_info!("[bd_poll_data] Batched poll done: {} open, {} closed, {} ready",
         raw_open.len(), raw_closed.len(), raw_ready.len());
@@ -2542,17 +2469,13 @@ async fn bd_poll_data(cwd: Option<String>) -> Result<PollData, String> {
         let mut map = LAST_KNOWN_MTIME.lock().unwrap();
         map.insert(working_dir.clone(), mtime);
 
-        // Store in POLL_MEMO for next poll cycle, preserving the sanity counter
-        // across cache misses so verbose throttling stays stable.
         let mut memo = POLL_MEMO.lock().unwrap();
-        let prev_sanity_count = memo.get(&working_dir).map(|e| e.sanity_poll_count).unwrap_or(0);
         memo.insert(working_dir.clone(), PollCacheEntry {
             mtime,
             raw_open: raw_open.clone(),
             raw_closed: raw_closed.clone(),
             raw_ready: raw_ready.clone(),
             captured_at: std::time::Instant::now(),
-            sanity_poll_count: prev_sanity_count,
         });
     }
 
@@ -2560,48 +2483,6 @@ async fn bd_poll_data(cwd: Option<String>) -> Result<PollData, String> {
         "[poll-data] entry mtime={:?} stored to LAST_KNOWN_MTIME and POLL_MEMO",
         current_mtime
     );
-
-    // ---------------------------------------------------------------------------
-    // Verbose sanity check: periodically compare compute_ready_from vs bd ready.
-    // Gated by VERBOSE_LOGGING + supports_list_all_flag, rate-limited every 10 polls.
-    if VERBOSE_LOGGING.load(Ordering::Relaxed) && supports_list_all_flag() {
-        let poll_num = {
-            let mut memo = POLL_MEMO.lock().unwrap();
-            memo.get_mut(&working_dir)
-                .map(|e| { e.sanity_poll_count += 1; e.sanity_poll_count })
-                .unwrap_or(0)
-        };
-        if poll_num > 0 && poll_num % 10 == 0 {
-            let open_clone = raw_open.clone();
-            let closed_clone = raw_closed.clone();
-            let cwd_clone = working_dir.clone();
-            std::thread::spawn(move || {
-                if let Ok(bd_ready_output) = execute_bd("ready", &[], Some(&cwd_clone)) {
-                    if let Ok(bd_ready) = parse_issues_tolerant(&bd_ready_output, "sanity_check_ready") {
-                        let computed = compute_ready_from(&open_clone, &closed_clone, &EMPTY_STATUS_MAP);
-                        let computed_ids: std::collections::HashSet<&str> =
-                            computed.iter().map(|i| i.id.as_str()).collect();
-                        let bd_ids: std::collections::HashSet<&str> =
-                            bd_ready.iter().map(|i| i.id.as_str()).collect();
-                        if computed_ids != bd_ids {
-                            let extra_computed: Vec<&str> = computed_ids.difference(&bd_ids).copied().collect();
-                            let missing_computed: Vec<&str> = bd_ids.difference(&computed_ids).copied().collect();
-                            log_warn!(
-                                "[perf:ready_sanity] MISMATCH poll={} \
-                                 extra_in_computed={:?} missing_from_computed={:?}",
-                                poll_num, extra_computed, missing_computed
-                            );
-                        } else {
-                            log_debug!(
-                                "[perf:ready_sanity] OK poll={} n={}",
-                                poll_num, computed_ids.len()
-                            );
-                        }
-                    }
-                }
-            });
-        }
-    }
 
     // ---------------------------------------------------------------------------
     // Fire-and-forget: persist raw snapshot for stale-while-revalidate warm-up
@@ -2626,7 +2507,8 @@ async fn bd_poll_data(cwd: Option<String>) -> Result<PollData, String> {
     let result = PollData {
         open_issues:   raw_open.into_iter().map(transform_issue).collect(),
         closed_issues: raw_closed.into_iter().map(transform_issue).collect(),
-        ready_issues:  raw_ready.into_iter().map(transform_issue).collect(),
+        ready_issues: Some(raw_ready.into_iter().map(transform_issue).collect()),
+        ready_error: None,
     };
     let transform_ms = t_transform.elapsed().as_millis();
     let total_ms = t_total.elapsed().as_millis();
@@ -2696,7 +2578,8 @@ async fn bd_poll_data_cached(cwd: String) -> Result<Option<PollData>, String> {
     Ok(Some(PollData {
         open_issues: cache.open_issues.into_iter().map(transform_issue).collect(),
         closed_issues: cache.closed_issues.into_iter().map(transform_issue).collect(),
-        ready_issues: cache.ready_issues.into_iter().map(transform_issue).collect(),
+        ready_issues: Some(cache.ready_issues.into_iter().map(transform_issue).collect()),
+        ready_error: None,
     }))
 }
 
@@ -3020,9 +2903,7 @@ async fn bd_ready(options: CwdOptions) -> Result<Vec<Issue>, String> {
     // Sync database before reading to ensure data is up-to-date
     sync_bd_database(options.cwd.as_deref());
 
-    let output = execute_bd("ready", &[], options.cwd.as_deref())?;
-
-    let raw_issues = parse_issues_tolerant(&output, "bd_ready")?;
+    let raw_issues = read_ready(options.cwd.as_deref())?;
 
     log_info!("[bd_ready] Found {} ready issues", raw_issues.len());
     Ok(raw_issues.into_iter().map(transform_issue).collect())
@@ -5633,6 +5514,79 @@ exec "$BD_TEST_BINARY" "$@"
     }
 
     #[test]
+    #[ignore = "run separately with isolated HOME and absolute BD_TEST_BINARY (bd 1.3.4 or 1.4.0)"]
+    fn bd_ready_and_poll_match_cli_ids() {
+        let binary = env::var("BD_TEST_BINARY").unwrap();
+        tauri::async_runtime::block_on(set_cli_binary_path(binary.clone())).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let bd = |args: &[&str]| {
+            let out = Command::new(&binary).current_dir(tmp.path()).args(args).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        bd(&["init", "-p", "lab", "--skip-hooks", "--skip-agents"]);
+        bd(&["config", "set", "status.custom", "review:wip,acceptance:wip"]);
+        for status in ["review", "acceptance"] {
+            let id = bd(&["create", status, "--silent"]);
+            bd(&["update", &id, "--status", status]);
+        }
+        let waiting = bd(&["create", "waiting", "--silent"]);
+        let gate: serde_json::Value = serde_json::from_str(
+            &bd(&["gate", "create", "--type", "human", "--blocks", &waiting, "--json"]),
+        ).unwrap();
+        let check = |count, unblocked| {
+            let json = bd(&["ready", "--limit=0", "--json"]);
+            let rows: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+            let mut expected: Vec<_> = rows.iter().map(|r| r["id"].as_str().unwrap()).collect();
+            expected.sort();
+            assert_eq!(expected.len(), count);
+            assert_eq!(expected.contains(&waiting.as_str()), unblocked);
+            // Mirror emit_beads_changed: a watcher event invalidates this project's memo.
+            POLL_MEMO.lock().unwrap().remove(&tmp.path().display().to_string());
+            let cwd = Some(tmp.path().display().to_string());
+            tauri::async_runtime::block_on(async {
+                let direct = bd_ready(CwdOptions { cwd: cwd.clone() }).await.unwrap();
+                let poll = bd_poll_data(cwd).await.unwrap();
+                for issues in [direct, poll.ready_issues.unwrap()] {
+                    let mut ids: Vec<_> = issues.into_iter().map(|i| i.id).collect();
+                    ids.sort();
+                    assert_eq!(ids, expected);
+                }
+            });
+        };
+        let create = |count| {
+            let titles: String = (0..count).map(|i| format!("## Free {count}-{i}\n\n")).collect();
+            fs::write(tmp.path().join("batch.md"), titles).unwrap();
+            bd(&["create", "--file", "batch.md"]);
+        };
+        create(5);
+        check(5, false);
+        bd(&["gate", "resolve", gate["id"].as_str().unwrap()]);
+        check(6, true);
+        create(95);
+        check(101, true);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let cli = tmp.path().join("bd");
+            fs::write(&cli, r#"#!/bin/sh
+if [ "$1" = ready ]; then echo 'ready refused' >&2; exit 1; fi
+exec "$BD_TEST_BINARY" "$@"
+"#).unwrap();
+            fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+            tauri::async_runtime::block_on(set_cli_binary_path(cli.display().to_string())).unwrap();
+            let path = tmp.path().display().to_string();
+            POLL_MEMO.lock().unwrap().remove(&path);
+            let poll = tauri::async_runtime::block_on(bd_poll_data(Some(path.clone()))).unwrap();
+            assert!(!poll.open_issues.is_empty());
+            assert!(poll.ready_issues.is_none());
+            assert!(poll.ready_error.unwrap().contains("ready refused"));
+            assert!(!POLL_MEMO.lock().unwrap().contains_key(&path));
+        }
+    }
+
+    #[test]
     fn notes_clear_is_versioned_and_replacement_never_forced() {
         let old = Some((CliClient::Bd, 1, 3, 4));
         let new = Some((CliClient::Bd, 1, 4, 0));
@@ -6089,7 +6043,7 @@ exit 1
     }
 
     // =========================================================================
-    // compute_ready_from
+    // transform_issue dependencies
     // =========================================================================
 
     /// Helper: make a BdRawIssue with explicit status, optional dependencies.
@@ -6131,18 +6085,6 @@ exit 1
             metadata: None,
             spec_id: None,
             comment_count: None,
-        }
-    }
-
-    /// Helper: make a BdRawDependency of type "blocks" pointing to depends_on_id.
-    fn make_blocks_dep(depends_on_id: &str) -> BdRawDependency {
-        BdRawDependency {
-            id: None,
-            issue_id: None,
-            depends_on_id: Some(depends_on_id.to_string()),
-            dependency_type: Some("blocks".to_string()),
-            created_at: None,
-            created_by: None,
         }
     }
 
@@ -6241,146 +6183,12 @@ exit 1
     }
 
     #[test]
-    fn test_compute_ready_no_deps() {
-        // Issue with no dependencies and status "open" (active) → ready
-        let open = vec![make_issue_with_deps("a", "open", None)];
-        let closed: Vec<BdRawIssue> = vec![];
-        let result = compute_ready_from(&open, &closed, &HashMap::new());
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0].id, "a");
-    }
-
-    #[test]
-    fn test_compute_ready_wip_status_not_ready() {
-        // Issue with status "in_progress" (wip) → NOT ready
-        let open = vec![make_issue_with_deps("b", "in_progress", None)];
-        let closed: Vec<BdRawIssue> = vec![];
-        let result = compute_ready_from(&open, &closed, &HashMap::new());
-        assert!(result.is_empty(), "wip status should not be ready");
-    }
-
-    #[test]
-    fn test_compute_ready_with_closed_blocker() {
-        // Issue blocked by a CLOSED issue → still ready (blocker is done)
-        let blocker = make_issue_with_deps("blocker-1", "closed", None);
-        let open = vec![
-            make_issue_with_deps("a", "open", Some(vec![make_blocks_dep("blocker-1")])),
-        ];
-        let closed = vec![blocker];
-        let result = compute_ready_from(&open, &closed, &HashMap::new());
-        assert_eq!(result.len(), 1, "closed blocker should not prevent readiness");
-        assert_eq!(result[0].id, "a");
-    }
-
-    #[test]
-    fn test_compute_ready_with_open_blocker() {
-        // Issue blocked by an OPEN issue → NOT ready
-        let open = vec![
-            make_issue_with_deps("a", "open", Some(vec![make_blocks_dep("blocker-1")])),
-            make_issue_with_deps("blocker-1", "open", None),
-        ];
-        let closed: Vec<BdRawIssue> = vec![];
-        let result = compute_ready_from(&open, &closed, &HashMap::new());
-        // "a" is blocked; "blocker-1" has no deps so it IS ready
-        assert_eq!(result.len(), 1, "issue with open blocker should not be ready");
-        assert_eq!(result[0].id, "blocker-1");
-    }
-
-    #[test]
-    fn test_compute_ready_tombstone_blocker_is_done() {
-        // Tombstone is treated as "done" → blocker is resolved
-        let tombstone = make_issue_with_deps("t-1", "tombstone", None);
-        let open = vec![
-            make_issue_with_deps("a", "open", Some(vec![make_blocks_dep("t-1")])),
-        ];
-        let closed = vec![tombstone];
-        let result = compute_ready_from(&open, &closed, &HashMap::new());
-        assert_eq!(result.len(), 1, "tombstone blocker should be treated as done");
-        assert_eq!(result[0].id, "a");
-    }
-
-    #[test]
-    fn test_compute_ready_custom_status_active() {
-        // Custom status in "active" category → ready (no blockers)
-        let mut custom = HashMap::new();
-        custom.insert("awaiting".to_string(), "active".to_string());
-
-        let open = vec![make_issue_with_deps("a", "awaiting", None)];
-        let closed: Vec<BdRawIssue> = vec![];
-        let result = compute_ready_from(&open, &closed, &custom);
-        assert_eq!(result.len(), 1, "custom active status should be ready");
-    }
-
-    #[test]
-    fn test_compute_ready_custom_status_wip_not_ready() {
-        // Custom status in "wip" category → NOT ready
-        let mut custom = HashMap::new();
-        custom.insert("inreview".to_string(), "wip".to_string());
-
-        let open = vec![make_issue_with_deps("a", "inreview", None)];
-        let closed: Vec<BdRawIssue> = vec![];
-        let result = compute_ready_from(&open, &closed, &custom);
-        assert!(result.is_empty(), "custom wip status should not be ready");
-    }
-
-    #[test]
-    fn test_compute_ready_non_blocks_dep_ignored() {
-        // Dependency of type "related" (not "blocks") → should NOT prevent readiness
-        let dep = BdRawDependency {
-            id: None,
-            issue_id: None,
-            depends_on_id: Some("other-1".to_string()),
-            dependency_type: Some("related".to_string()),
-            created_at: None,
-            created_by: None,
-        };
-        let open = vec![
-            make_issue_with_deps("a", "open", Some(vec![dep])),
-            make_issue_with_deps("other-1", "open", None),
-        ];
-        let closed: Vec<BdRawIssue> = vec![];
-        let result = compute_ready_from(&open, &closed, &HashMap::new());
-        // Both issues are open + active and neither is "blocks"-blocked → both ready
-        assert_eq!(result.len(), 2, "non-blocks dependency should not block readiness");
-    }
-
-    #[test]
-    fn test_compute_ready_unknown_blocker_treated_as_closed() {
-        // Blocker ID not found in either open or closed → assumed closed → issue is ready
-        let open = vec![
-            make_issue_with_deps("a", "open", Some(vec![make_blocks_dep("ghost-id")])),
-        ];
-        let closed: Vec<BdRawIssue> = vec![];
-        let result = compute_ready_from(&open, &closed, &HashMap::new());
-        assert_eq!(result.len(), 1, "unknown blocker id should default to closed/done");
-        assert_eq!(result[0].id, "a");
-    }
-
-    #[test]
-    fn test_resolve_status_category_builtin() {
-        let custom: HashMap<String, String> = HashMap::new();
-        assert_eq!(resolve_status_category("open",        &custom), "active");
-        assert_eq!(resolve_status_category("in_progress", &custom), "wip");
-        assert_eq!(resolve_status_category("blocked",     &custom), "wip");
-        assert_eq!(resolve_status_category("closed",      &custom), "done");
-        assert_eq!(resolve_status_category("deferred",    &custom), "frozen");
-        assert_eq!(resolve_status_category("pinned",      &custom), "frozen");
-        assert_eq!(resolve_status_category("hooked",      &custom), "wip");
-        assert_eq!(resolve_status_category("tombstone",   &custom), "done");
-    }
-
-    #[test]
-    fn test_resolve_status_category_custom_overrides_builtin() {
-        let mut custom = HashMap::new();
-        // Intentionally override "open" to "frozen" (unusual but valid)
-        custom.insert("open".to_string(), "frozen".to_string());
-        assert_eq!(resolve_status_category("open", &custom), "frozen");
-    }
-
-    #[test]
-    fn test_resolve_status_category_unknown_defaults_to_active() {
-        let custom: HashMap<String, String> = HashMap::new();
-        assert_eq!(resolve_status_category("totally_unknown_xyz", &custom), "active");
+    fn ready_args_preserve_legacy_clients() {
+        assert_eq!(ready_args(Some((CliClient::Bd, 1, 3, 4))), ["--limit=0"]);
+        assert_eq!(ready_args(Some((CliClient::Bd, 1, 4, 0))), ["--limit=0"]);
+        assert!(ready_args(Some((CliClient::Bd, 0, 49, 6))).is_empty());
+        assert!(ready_args(Some((CliClient::Br, 0, 1, 13))).is_empty());
+        assert!(ready_args(None).is_empty());
     }
 
     // -------------------------------------------------------------------------

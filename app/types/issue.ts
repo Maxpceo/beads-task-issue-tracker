@@ -102,7 +102,7 @@ export interface DashboardStats {
   closed: number
   deferred: number
   workflow: number
-  ready: number
+  ready: number | null
   byType: Record<IssueType, number>
   byPriority: Record<IssuePriority, number>
 }

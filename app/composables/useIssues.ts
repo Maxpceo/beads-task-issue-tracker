@@ -4,6 +4,7 @@ import type { Issue, CreateIssuePayload, UpdateIssuePayload } from '~/types/issu
 import { useNotification } from '~/composables/useNotification'
 import { bdList, bdCount, bdShow, bdCreate, bdUpdate, bdClose, bdDelete, bdAddComment, bdAddDependency, bdRemoveDependency, bdAddRelation, bdRemoveRelation, bdPollData, bdPollDataCached, bdSearch, bdLabelAdd, bdLabelRemove, logFrontend, type BdListOptions, type PollData } from '~/utils/bd-api'
 import { useProjectStorage } from '~/composables/useProjectStorage'
+import { useDashboard } from '~/composables/useDashboard'
 import {
   deduplicateIssues,
   linkParentsAndChildren,
@@ -50,6 +51,7 @@ export function setLocalWriteNotifier(fn: (() => void) | null) {
 
 // Shared state across all components (singleton pattern)
 const issues = ref<Issue[]>([])
+const readyOnly = ref(false)
 const selectedIssue = ref<Issue | null>(null)
 let detailRequest = 0
 const isLoading = ref(false)
@@ -82,6 +84,7 @@ export async function endProjectSwitch() {
  */
 export function resetForTests() {
   issues.value = []
+  readyOnly.value = false
   selectedIssue.value = null
   isLoading.value = false
   isUpdating.value = false
@@ -208,6 +211,7 @@ export function useIssues() {
   }
   const { exclusions } = useExclusionFilters()
   const { pinnedIssueIds } = usePinnedIssues()
+  const dashboard = useDashboard(issues)
 
   // Helper to get the current path (for IPC or web)
   const getPath = () => beadsPath.value && beadsPath.value !== '.' ? beadsPath.value : undefined
@@ -306,11 +310,11 @@ export function useIssues() {
   /**
    * Fetch all poll data in a single batched IPC call.
    * Used by the polling system for lower overhead (1 IPC instead of 3).
-   * Returns the ready issues for dashboard use.
+   * Returns the poll response so a Ready failure is distinct from a list failure.
    * @param options.skipNotifications — передаётся true при project switch чтобы заглушить
    *   «задача удалена» toast'ы, вызванные diff'ом между проектами.
    */
-  const fetchPollData = async (options?: PollOptions): Promise<Issue[] | null> => {
+  const fetchPollData = async (options?: PollOptions): Promise<PollData | null> => {
     error.value = null
     const pathAtStart = beadsPath.value
     const perfStart = performance.now()
@@ -402,7 +406,7 @@ export function useIssues() {
         `[perf:fetchPollData] ipc=${perfIpc.toFixed(0)}ms process=${perfProcess.toFixed(0)}ms total=${perfTotal.toFixed(0)}ms count=${newIssues.length}`,
       ).catch(() => {})
 
-      return data.readyIssues || []
+      return data
     } catch (e) {
       if (beadsPath.value !== pathAtStart) {
         const msg = e instanceof Error ? e.message : String(e)
@@ -431,7 +435,7 @@ export function useIssues() {
 
     let count = 0
     let result: { issues: Issue[]; readyIssues: Issue[] } | null = null
-    if (data) {
+    if (data?.readyIssues) {
       const mergedIssues = [...(data.openIssues || []), ...(data.closedIssues || [])]
       const newIssues = deduplicateIssues(mergedIssues)
 
@@ -439,7 +443,7 @@ export function useIssues() {
       pruneClosedBlockers(newIssues)
 
       count = newIssues.length
-      result = { issues: newIssues, readyIssues: data.readyIssues || [] }
+      result = { issues: newIssues, readyIssues: data.readyIssues }
     }
 
     const perfTotal = performance.now() - perfStart
@@ -458,7 +462,7 @@ export function useIssues() {
    * (synchronous) mutation. Mirrors the trailing "update polling state" block of
    * `fetchPollData` for symmetry.
    */
-  const applyWarmUpSnapshot = (snapshot: { issues: Issue[]; readyIssues: Issue[] }): Issue[] => {
+  const applyWarmUpSnapshot = (snapshot: { issues: Issue[]; readyIssues: Issue[] }) => {
     issues.value = snapshot.issues
     lastKnownCount.value = snapshot.issues.length
     const maxUpdated = snapshot.issues.reduce(
@@ -466,7 +470,7 @@ export function useIssues() {
       '',
     )
     lastKnownUpdated.value = maxUpdated || null
-    return snapshot.readyIssues
+    return snapshot
   }
 
   // Check if there are changes without fetching full list
@@ -484,8 +488,12 @@ export function useIssues() {
     }
   }
 
+  const showingReady = computed(() => readyOnly.value && !filters.value.search?.trim())
   const filteredIssues = computed(() =>
-    filterIssuesPure(issues.value, filters.value, exclusions.value, workflowStatuses.value)
+    filterIssuesPure(
+      issues.value, filters.value, exclusions.value, workflowStatuses.value,
+      showingReady.value ? dashboard.readyIssues.value : undefined,
+    )
   )
 
   // Computed for sorted issues (default: updatedAt DESC, null = no sort)
@@ -505,7 +513,8 @@ export function useIssues() {
 
   // Computed for hierarchical grouping of epics and their children
   const groupedIssues = computed((): IssueGroup[] =>
-    groupIssuesPure(paginatedIssues.value, issues.value)
+    // Do not restore an unready parent epic into the Ready result.
+    groupIssuesPure(paginatedIssues.value, issues.value, !showingReady.value)
   )
 
   const totalPages = computed(() =>
@@ -897,6 +906,8 @@ export function useIssues() {
         return
       }
 
+      // br replaces the list without setting the local search filter.
+      readyOnly.value = false
       issues.value = deduplicateIssues(results || [])
     } catch (e) {
       if (beadsPath.value !== pathAtStart) {
@@ -946,6 +957,9 @@ export function useIssues() {
 
   return {
     issues,
+    dashboard,
+    readyOnly,
+    showingReady,
     filteredIssues,
     sortedIssues,
     paginatedIssues,

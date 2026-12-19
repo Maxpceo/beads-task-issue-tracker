@@ -259,7 +259,7 @@ export async function bdCount(cwd?: string) {
  * Execute bd ready command (available work)
  */
 export async function bdReady(cwd?: string) {
-  return executeBd('ready', { cwd })
+  return executeBd('ready', { args: ['--limit=0'], cwd })
 }
 
 /**

@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Ready now uses the full `bd ready` result on bd 1.3.4+ for the dashboard count, sidebar and filtered table, and reports query failures instead of showing zero.
 - The editor, filters and dashboard now use the active project’s statuses, including when bd omits the custom status list. Status counts and sidebar lists respect project exclusions.
 - Issue details now show time estimates from bd, and new issues retain the specification ID entered in the form.
 - Issue details now load comments and reverse dependencies on bd 1.3.4+ and distinguish incomplete results from empty lists.

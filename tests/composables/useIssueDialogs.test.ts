@@ -12,9 +12,15 @@ async function setup(list: IssueLabel[] = [], fresh: IssueLabel | null = null) {
   vi.stubGlobal('ref', ref)
   vi.stubGlobal('computed', computed)
   vi.stubGlobal('useBeadsPath', () => ({}))
-  vi.stubGlobal('useNotification', () => ({}))
-  vi.stubGlobal('useDashboard', () => ({}))
+  const fetchStats = vi.fn()
+  const addDependency = vi.fn().mockResolvedValue(true)
+  const removeDependency = vi.fn().mockResolvedValue(true)
+  const success = vi.fn()
+  vi.stubGlobal('useNotification', () => ({ success, error: vi.fn() }))
   vi.stubGlobal('useIssues', () => ({
+    dashboard: { fetchStats },
+    addDependency,
+    removeDependency,
     selectedIssue,
     filteredIssues: ref(list),
     async fetchIssue() {
@@ -23,10 +29,26 @@ async function setup(list: IssueLabel[] = [], fresh: IssueLabel | null = null) {
     },
   }))
   const { useIssueDialogs } = await import('~/composables/useIssueDialogs')
-  return { dialogs: useIssueDialogs(), selectedIssue }
+  return { dialogs: useIssueDialogs(), selectedIssue, fetchStats, addDependency, removeDependency, success }
 }
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('refreshes Ready after adding and removing a blocker, but not after a refusal', async () => {
+  const { dialogs, fetchStats, addDependency, removeDependency, success } = await setup()
+  dialogs.openAddBlockerDialog('demo-1')
+  dialogs.addBlockerSelectedTarget.value = 'demo-2'
+  addDependency.mockResolvedValueOnce(false)
+  await dialogs.handleAddBlocker()
+  expect(fetchStats).not.toHaveBeenCalled()
+  expect(success).not.toHaveBeenCalled()
+  await dialogs.handleAddBlocker()
+  expect(fetchStats).toHaveBeenCalledTimes(1)
+  dialogs.confirmRemoveDependency('demo-1', 'demo-2')
+  await dialogs.handleRemoveDependency()
+  expect(removeDependency).toHaveBeenCalledWith('demo-1', 'demo-2')
+  expect(fetchStats).toHaveBeenCalledTimes(2)
+})
 
 describe('delete confirmation titles', () => {
   const listed = { id: 'demo-1', title: 'Listed' }

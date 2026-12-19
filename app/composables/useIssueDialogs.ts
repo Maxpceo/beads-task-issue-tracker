@@ -64,10 +64,10 @@ const isRemovingRel = ref(false)
 
 export function useIssueDialogs() {
   const { t } = useI18n()
-  const { issues, filteredIssues, selectedIssue, isUpdating, error: issueError, fetchIssues, fetchIssue, updateIssue, closeIssue, deleteIssue, addDependency, removeDependency, addRelation, removeRelation, selectIssue } = useIssues()
+  const { dashboard, issues, filteredIssues, selectedIssue, isUpdating, error: issueError, fetchIssues, fetchIssue, updateIssue, closeIssue, deleteIssue, addDependency, removeDependency, addRelation, removeRelation, selectIssue } = useIssues()
   const { beadsPath } = useBeadsPath()
   const { notify, success: notifySuccess, error: notifyError } = useNotification()
-  const { fetchStats } = useDashboard(issues)
+  const { fetchStats } = dashboard
 
   // Computed: available issues for dependency/relation dialogs
   const availableIssuesForDeps = computed(() =>
@@ -399,7 +399,12 @@ export function useIssueDialogs() {
     if (!addBlockerIssueId.value || !addBlockerSelectedTarget.value) return
     isAddingBlocker.value = true
     try {
-      await addDependency(addBlockerIssueId.value, addBlockerSelectedTarget.value)
+      const added = await addDependency(addBlockerIssueId.value, addBlockerSelectedTarget.value)
+      if (!added) {
+        notifyError(t('notifications.dep.addFailed'))
+        return
+      }
+      await fetchStats()
       notifySuccess(t('notifications.dep.added'), t('notifications.dep.addedDesc', { issue: addBlockerIssueId.value, blocker: addBlockerSelectedTarget.value }))
       isAddBlockerDialogOpen.value = false
     } catch {
@@ -419,7 +424,12 @@ export function useIssueDialogs() {
     if (!pendingDepRemoval.value) return
     isRemovingDep.value = true
     try {
-      await removeDependency(pendingDepRemoval.value.issueId, pendingDepRemoval.value.blockerId)
+      const removed = await removeDependency(pendingDepRemoval.value.issueId, pendingDepRemoval.value.blockerId)
+      if (!removed) {
+        notifyError(t('notifications.dep.removeFailed'))
+        return
+      }
+      await fetchStats()
       notifySuccess(t('notifications.dep.removed'))
     } catch {
       notifyError(t('notifications.dep.removeFailed'))

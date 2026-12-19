@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref } from 'vue'
 import type { Issue } from '~/types/issue'
 import { makeDeferred } from '../helpers/deferred'
+import { useFilters } from '~/composables/useFilters'
+import { useExclusionFilters } from '~/composables/useExclusionFilters'
 import { bdAddComment, bdCreate, bdDelete, bdPollData, bdList, bdShow, bdSearch, bdUpdate, logFrontend } from '~/utils/bd-api'
 import type { PollData } from '~/utils/bd-api'
 
@@ -50,8 +52,8 @@ vi.mock('~/composables/useProjectStorage', () => ({
 
 vi.mock('~/composables/useFilters', () => ({
   useFilters: () => ({
-    filters: { value: {} },
-    workflowStatuses: { value: [] },
+    filters: { value: { status: [], priority: [], type: [], labels: [], assignee: [], search: '' } },
+    workflowStatuses: { value: ['open', 'in_progress'] },
     allStatuses: { value: [] },
     toggleStatus: vi.fn(),
     toggleType: vi.fn(),
@@ -99,7 +101,7 @@ vi.mock('~/composables/usePinnedIssues', () => ({
 }))
 
 vi.mock('~/composables/useExclusionFilters', () => ({
-  useExclusionFilters: () => ({ exclusions: { value: {} } }),
+  useExclusionFilters: () => ({ exclusions: { value: { status: [], priority: [], type: [], labels: [], assignee: [] } } }),
 }))
 
 // Импортируем после мокирования
@@ -194,10 +196,10 @@ describe('notifyStatusTransitions — skipNotifications guard', () => {
 // Define them as globalThis stubs so useIssues() can call them
 // useBeadsPath returns reactive beadsPathRef so race tests can mutate path mid-flight
 ;(globalThis as Record<string, unknown>).useBeadsPath = () => ({ beadsPath: beadsPathRef, hasStoredPath: ref(true) })
-;(globalThis as Record<string, unknown>).useFilters ??= () => ({ filters: { value: {} }, workflowStatuses: { value: [] }, allStatuses: { value: [] }, toggleStatus: vi.fn(), toggleType: vi.fn(), togglePriority: vi.fn(), toggleAssignee: vi.fn(), clearFilters: vi.fn(), setStatusFilter: vi.fn(), setAllFilters: vi.fn(), setSearch: vi.fn(), toggleLabelFilter: vi.fn(), exclusions: { value: {} } })
+;(globalThis as Record<string, unknown>).useFilters ??= useFilters
 ;(globalThis as Record<string, unknown>).useRepairDatabase ??= () => ({ checkError: vi.fn().mockReturnValue(false), needsRepair: { value: false } })
 ;(globalThis as Record<string, unknown>).useMigrateToDolt ??= () => ({ checkError: vi.fn().mockReturnValue(false), needsMigration: { value: false } })
-;(globalThis as Record<string, unknown>).useExclusionFilters ??= () => ({ exclusions: { value: {} } })
+;(globalThis as Record<string, unknown>).useExclusionFilters ??= useExclusionFilters
 ;(globalThis as Record<string, unknown>).usePinnedIssues ??= () => ({ pinnedIssueIds: { value: new Set() } })
 ;(globalThis as Record<string, unknown>).useStatuses ??= () => ({ getMeta: vi.fn().mockReturnValue(null), workflowStatuses: { value: [] }, allStatuses: { value: [] } })
 
@@ -240,6 +242,33 @@ describe('fetchPollData — stale-path guard', () => {
     resetForTests()
     vi.mocked(bdPollData).mockReset()
     vi.mocked(logFrontend).mockClear()
+  })
+
+  it('counts all epic children in Ready without restoring an unready parent', () => {
+    const { issues, readyOnly, dashboard, groupedIssues } = useIssues()
+    const epic = { ...makeIssue('epic'), type: 'epic' }
+    const child = makeIssue('epic.1')
+    issues.value = [epic, child, makeIssue('epic.2', 'closed')]
+    readyOnly.value = true
+    dashboard.updateFromPollData({ readyIssues: [epic, child] })
+    expect(groupedIssues.value).toMatchObject([{ epic, children: [child], childCount: 2, closedChildCount: 1 }])
+    dashboard.updateFromPollData({ readyIssues: [child] })
+    expect(groupedIssues.value).toMatchObject([{ epic: null, children: [child] }])
+    dashboard.clearStats()
+  })
+
+  it('keeps the issue list and forwards the readiness failure instead of returning an empty array', async () => {
+    const row = makeIssue('ordinary')
+    vi.mocked(bdPollData).mockResolvedValueOnce({
+      openIssues: [row], closedIssues: [], readyIssues: null, readyError: 'ready refused',
+    })
+    const { fetchPollData, issues, dashboard } = useIssues()
+    const data = await fetchPollData()
+    expect(issues.value.map(i => i.id)).toEqual([row.id])
+    expect(data).toMatchObject({ readyIssues: null, readyError: 'ready refused' })
+    dashboard.updateFromPollData(data!)
+    expect(dashboard.error.value).toBe('ready refused')
+    dashboard.clearStats()
   })
 
   // 8.3 — success-path bail: path changes after IPC resolves
@@ -596,6 +625,17 @@ describe('searchIssues — stale-path guard', () => {
     beadsPathRef.value = '/proj/A'
     resetForTests()
     vi.mocked(bdSearch).mockReset()
+  })
+
+  it('shows br search results instead of the active Ready snapshot', async () => {
+    const { searchIssues, readyOnly, dashboard, filteredIssues } = useIssues()
+    const hit = makeIssue('search-hit', 'in_progress')
+    dashboard.updateFromPollData({ readyIssues: [makeIssue('other')] })
+    readyOnly.value = true
+    vi.mocked(bdSearch).mockResolvedValueOnce([hit])
+    await searchIssues('hit')
+    expect(filteredIssues.value).toEqual([hit])
+    dashboard.clearStats()
   })
 
   it('does not write issues when path changes during search', async () => {

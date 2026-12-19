@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { Issue, UpdateIssuePayload } from '~/types/issue'
 import { resolveKpiFilter, type KpiFilter, type KpiStatusSets } from '~/utils/issue-helpers'
-import { REVIEW_CHAIN_STATUSES, computeActiveStatuses, computeInProgressKpiStatuses, computeFrozenKpiStatuses, computeDoneStatuses } from '~/utils/workflow-statuses'
+import { REVIEW_CHAIN_STATUSES, computeInProgressKpiStatuses, computeFrozenKpiStatuses, computeDoneStatuses } from '~/utils/workflow-statuses'
 import { logFrontend } from '~/utils/bd-api'
 import { useProjectProfile } from '~/composables/useProjectProfile'
 import { setLocalWriteNotifier, isProjectSwitching, beginProjectSwitch, endProjectSwitch } from '~/composables/useIssues'
@@ -67,6 +67,9 @@ useGlobalShortcuts()
 const { projects } = useProjects()
 const {
   issues,
+  dashboard,
+  readyOnly,
+  showingReady,
   filteredIssues,
   paginatedIssues,
   groupedIssues,
@@ -96,7 +99,7 @@ const {
   clearIssues,
   newlyAddedIds,
 } = useIssues()
-const { stats, readyIssues, inProgressIssues, blockedIssues, fetchStats, updateFromPollData, clearStats } = useDashboard(issues)
+const { stats, readyIssues, error: readyError, inProgressIssues, blockedIssues, fetchStats, updateFromPollData, clearStats } = dashboard
 const { check: checkForUpdates, startPeriodicCheck, stopPeriodicCheck } = useUpdateChecker()
 const { showDebugPanel, showSettingsDialog } = useAppMenu()
 const { needsRepair, affectedProject, isRepairing, repairError, repairProgress, repair: repairDatabase, repairAll, dismiss: dismissRepair } = useRepairDatabase()
@@ -946,14 +949,18 @@ const handleRemoveLabelFilter = (label: string) => {
 
 /** Category-resolved status sets for each KPI card. Recomputed when statuses change. */
 const kpiStatusSets = computed<KpiStatusSets>(() => ({
-  open: computeActiveStatuses(statuses.value),
   inProgress: computeInProgressKpiStatuses(statuses.value),
   frozen: computeFrozenKpiStatuses(statuses.value),
   done: computeDoneStatuses(statuses.value),
 }))
 
+// Ready is a transient CLI selection, not a saved status or category.
+watch([beadsPath, () => filters.value.status, readyError], () => {
+  readyOnly.value = false
+}, { deep: true, flush: 'sync' })
+
 const activeKpiFilter = computed<KpiFilter | null>(() =>
-  resolveKpiFilter({
+  showingReady.value ? 'ready' : resolveKpiFilter({
     selected: filters.value.status,
     workflowStatuses: workflowStatuses.value,
     allStatuses: allStatuses.value,
@@ -966,8 +973,8 @@ const handleKpiClick = (kpi: KpiFilter) => {
     setStatusFilter([...workflowStatuses.value])
   } else if (kpi === 'total') {
     setAllFilters()
-  } else if (kpi === 'open') {
-    setStatusFilter([...kpiStatusSets.value.open])
+  } else if (kpi === 'ready') {
+    readyOnly.value = !isBr.value || !searchValue.value.trim()
   } else if (kpi === 'in_progress') {
     setStatusFilter([...kpiStatusSets.value.inProgress])
   } else if (kpi === 'blocked') {
@@ -1071,7 +1078,7 @@ watch(
               <TooltipProvider>
                 <div class="flex flex-wrap gap-1.5 p-0.5 -m-0.5">
                   <KpiCard :title="t('dashboard.kpi.workflow')" :value="stats.workflow" color="var(--color-status-deferred)" :active="activeKpiFilter === 'workflow'" :tooltip="t('dashboard.kpi.tooltip.workflow')" @click="handleKpiClick('workflow')" />
-                  <KpiCard :title="t('dashboard.kpi.ready')" :value="stats.open" color="var(--color-status-open)" :active="activeKpiFilter === 'open'" :tooltip="t('dashboard.kpi.tooltip.ready')" @click="handleKpiClick('open')" />
+                  <KpiCard :title="t('dashboard.kpi.ready')" :value="stats.ready" color="var(--color-status-open)" :active="activeKpiFilter === 'ready'" :tooltip="t('dashboard.kpi.tooltip.ready')" @click="handleKpiClick('ready')" />
                   <KpiCard :title="t('dashboard.kpi.inProgress')" :value="stats.inProgress" color="var(--color-status-in-progress)" :active="activeKpiFilter === 'in_progress'" :tooltip="t('dashboard.kpi.tooltip.inProgress')" @click="handleKpiClick('in_progress')" />
                   <KpiCard :title="t('dashboard.kpi.inReview')" :value="stats.inReview" color="var(--color-status-inreview)" :active="activeKpiFilter === 'in_review'" :tooltip="t('dashboard.kpi.tooltip.inReview')" @click="handleKpiClick('in_review')" />
                   <KpiCard :title="t('dashboard.kpi.blocked')" :value="stats.blocked" color="var(--color-status-blocked)" :active="activeKpiFilter === 'blocked'" :tooltip="t('dashboard.kpi.tooltip.blocked')" @click="handleKpiClick('blocked')" />
@@ -1094,6 +1101,7 @@ watch(
               hide-kpis
               :stats="stats"
               :ready-issues="readyIssues"
+              :ready-error="readyError"
               :in-progress-issues="inProgressIssues"
               :blocked-issues="blockedIssues"
               :pinned-issues="pinnedIssuesList"
@@ -1334,6 +1342,7 @@ watch(
             class="space-y-6"
             :stats="stats"
             :ready-issues="readyIssues"
+            :ready-error="readyError"
             :in-progress-issues="inProgressIssues"
             :blocked-issues="blockedIssues"
             :pinned-issues="pinnedIssuesList"

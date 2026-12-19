@@ -371,13 +371,15 @@ export async function bdResetMtime(path?: string): Promise<void> {
 
 /**
  * Batched poll: fetches open + closed + ready issues in a single IPC call.
- * Syncs once, then runs 3 bd commands sequentially on the backend.
+ * Syncs once, then runs the list and ready commands sequentially on the backend.
  * Replaces 3 separate IPC calls for lower overhead.
  */
 export interface PollData {
   openIssues: Issue[]
   closedIssues: Issue[]
-  readyIssues: Issue[]
+  /** null + readyError means the list succeeded but readiness could not be determined. */
+  readyIssues: Issue[] | null
+  readyError?: string
 }
 
 export async function bdPollData(path?: string): Promise<PollData> {
@@ -386,12 +388,12 @@ export async function bdPollData(path?: string): Promise<PollData> {
   }
 
   // Web fallback: make separate calls
-  const [openIssues, closedIssues, readyIssues] = await Promise.all([
+  const [openIssues, closedIssues, ready] = await Promise.all([
     bdList({ path }),
     bdList({ path, status: ['closed'] }),
-    bdReady(path),
+    bdReady(path).then(readyIssues => ({ readyIssues }), e => ({ readyIssues: null, readyError: String(e) })),
   ])
-  return { openIssues, closedIssues, readyIssues }
+  return { openIssues, closedIssues, ...ready }
 }
 
 /**

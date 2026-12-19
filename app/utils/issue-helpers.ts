@@ -400,6 +400,7 @@ export function filterIssues(
   filters: { status: string[]; type: string[]; priority: string[]; assignee: string[]; search: string; labels: string[] },
   exclusions: Exclusions,
   workflowStatuses?: IssueStatus[],
+  readyIssues?: Issue[],
 ): Issue[] {
   // Global-search semantics (Jira/Linear): active search bypasses all
   // filters/exclusions so the user can locate issues hidden by the current view.
@@ -414,7 +415,10 @@ export function filterIssues(
   let result = issues
 
   // Status filter (default: WORKFLOW view)
-  if (filters.status.length > 0) {
+  if (readyIssues) {
+    // bd ready is authoritative even when list still contains a resolved blocker.
+    result = readyIssues
+  } else if (filters.status.length > 0) {
     const includeBlocked = filters.status.includes('blocked')
     const passesStatus = (issue: Issue): boolean => {
       if (includeBlocked && isIssueBlocked(issue)) return true
@@ -484,7 +488,7 @@ export function applyExclusions(issues: Issue[], exclusions: Exclusions): Issue[
 /**
  * Group issues into epic/children hierarchy.
  *
- * Epic grouping is preserved even when the epic itself is filtered out
+ * By default, epic grouping is preserved even when the epic itself is filtered out
  * (e.g. clicking a KPI card narrows statuses), as long as at least one child
  * of the epic is visible in paginatedIssues. The orphaned epic wrapper is
  * inserted at the position of its first visible child in the sort order.
@@ -501,6 +505,7 @@ export function applyExclusions(issues: Issue[], exclusions: Exclusions): Issue[
 export function groupIssues(
   paginatedIssues: Issue[],
   allIssues: Issue[],
+  restoreFilteredEpics = true,
 ): IssueGroup[] {
   const groups: IssueGroup[] = []
   const processedIds = new Set<string>()
@@ -525,7 +530,7 @@ export function groupIssues(
       visibleEpicIds.add(issue.id)
     } else {
       const parentId = getParentIdFromIssue(issue)
-      if (parentId && allEpicIds.has(parentId)) visibleEpicIds.add(parentId)
+      if (restoreFilteredEpics && parentId && allEpicIds.has(parentId)) visibleEpicIds.add(parentId)
     }
   }
 
@@ -702,7 +707,6 @@ function setEqualsExpected(selSet: ReadonlySet<IssueStatus>, expected: readonly 
 
 /** Shape of the category-resolved KPI sets passed to resolveKpiFilter. */
 export interface KpiStatusSets {
-  open: IssueStatus[]
   inProgress: IssueStatus[]
   frozen: IssueStatus[]
   done: IssueStatus[]
@@ -717,7 +721,7 @@ export interface KpiResolverInputs {
 }
 
 /** KPI card identifier (matches the union used in handleKpiClick). */
-export type KpiFilter = 'total' | 'open' | 'in_progress' | 'in_review' | 'blocked' | 'deferred' | 'workflow' | 'done'
+export type KpiFilter = 'total' | 'ready' | 'in_progress' | 'in_review' | 'blocked' | 'deferred' | 'workflow' | 'done'
 
 /**
  * Resolve which KPI card is currently active based on the selected status filter.
@@ -733,7 +737,6 @@ export function resolveKpiFilter(input: KpiResolverInputs): KpiFilter | null {
   if (setEqualsExpected(selSet, workflowStatuses)) return 'workflow'
   if (setEqualsExpected(selSet, allStatuses)) return 'total'
   if (setEqualsExpected(selSet, sets.done)) return 'done'
-  if (setEqualsExpected(selSet, sets.open)) return 'open'
   if (setEqualsExpected(selSet, sets.inProgress)) return 'in_progress'
   if (setEqualsExpected(selSet, sets.frozen)) return 'deferred'
   if (sel.length === 1 && sel[0] === 'blocked') return 'blocked'

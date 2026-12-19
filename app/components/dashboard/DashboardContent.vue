@@ -15,11 +15,12 @@ import {
   TooltipTrigger,
 } from '~/components/ui/tooltip'
 
-type KpiFilter = 'total' | 'open' | 'in_progress' | 'in_review' | 'blocked' | 'deferred' | 'workflow' | 'done'
+import type { KpiFilter } from '~/utils/issue-helpers'
 
 const props = withDefaults(defineProps<{
   stats: DashboardStats | null
   readyIssues: Issue[]
+  readyError: string | null
   inProgressIssues: Issue[]
   blockedIssues: Issue[]
   pinnedIssues: Issue[]
@@ -59,7 +60,7 @@ const isReadyCollapsed = useProjectStorage('readyCollapsed', true)
     <TooltipProvider v-if="!hideKpis">
       <div :class="['flex flex-wrap p-0.5 -m-0.5', kpiGridCols === 5 ? 'gap-1.5' : 'gap-3']">
         <KpiCard :title="t('dashboard.kpi.workflow')" :value="stats.workflow" color="var(--color-status-deferred)" :active="activeKpiFilter === 'workflow'" :tooltip="t('dashboard.kpi.tooltip.workflow')" @click="emit('kpi-click', 'workflow')" />
-        <KpiCard :title="t('dashboard.kpi.ready')" :value="stats.open" color="var(--color-status-open)" :active="activeKpiFilter === 'open'" :tooltip="t('dashboard.kpi.tooltip.ready')" @click="emit('kpi-click', 'open')" />
+        <KpiCard :title="t('dashboard.kpi.ready')" :value="stats.ready" color="var(--color-status-open)" :active="activeKpiFilter === 'ready'" :tooltip="t('dashboard.kpi.tooltip.ready')" @click="emit('kpi-click', 'ready')" />
         <KpiCard :title="t('dashboard.kpi.inProgress')" :value="stats.inProgress" color="var(--color-status-in-progress)" :active="activeKpiFilter === 'in_progress'" :tooltip="t('dashboard.kpi.tooltip.inProgress')" @click="emit('kpi-click', 'in_progress')" />
         <KpiCard :title="t('dashboard.kpi.inReview')" :value="stats.inReview" color="var(--color-status-inreview)" :active="activeKpiFilter === 'in_review'" :tooltip="t('dashboard.kpi.tooltip.inReview')" @click="emit('kpi-click', 'in_review')" />
         <KpiCard :title="t('dashboard.kpi.blocked')" :value="stats.blocked" color="var(--color-status-blocked)" :active="activeKpiFilter === 'blocked'" :tooltip="t('dashboard.kpi.tooltip.blocked')" @click="emit('kpi-click', 'blocked')" />
@@ -221,9 +222,12 @@ const isReadyCollapsed = useProjectStorage('readyCollapsed', true)
           <polyline points="6 9 12 15 18 9" />
         </svg>
         <span class="uppercase tracking-wide">{{ t('dashboard.sections.readyToWork') }}</span>
-        <span class="text-[10px] ml-auto">({{ readyIssues.length }})</span>
+        <span class="text-[10px] ml-auto">({{ stats.ready ?? '—' }})</span>
       </button>
-      <div v-show="!isReadyCollapsed" class="pl-5">
+      <p v-if="stats.ready === null" role="alert" class="text-xs text-destructive break-words">
+        {{ t('dashboard.lists.readyFailed') }} {{ readyError }}
+      </p>
+      <div v-else v-show="!isReadyCollapsed" class="pl-5">
         <QuickList :issues="readyIssues" @select="emit('select-issue', $event)" />
       </div>
     </div>

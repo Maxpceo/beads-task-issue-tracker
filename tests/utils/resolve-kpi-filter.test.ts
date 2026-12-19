@@ -6,7 +6,6 @@ const workflowStatuses: IssueStatus[] = ['open', 'in_progress', 'blocked', 'defe
 const allStatuses: IssueStatus[] = ['open', 'in_progress', 'blocked', 'deferred', 'closed']
 
 const sets = {
-  open: ['open'] as IssueStatus[],
   inProgress: ['in_progress'] as IssueStatus[],
   frozen: ['deferred'] as IssueStatus[],
   done: ['closed'] as IssueStatus[],
@@ -39,18 +38,9 @@ describe('resolveKpiFilter', () => {
     expect(resolveKpiFilter(make(['closed']))).toBe('done')
   })
 
-  it('sel=open set (open) → open', () => {
-    expect(resolveKpiFilter(make(['open']))).toBe('open')
-  })
-
-  it('sel=custom open set (open+triage) → open when sets.open matches', () => {
-    const customSets = { ...sets, open: ['open', 'triage'] as IssueStatus[] }
-    expect(resolveKpiFilter(make(['open', 'triage'], { sets: customSets }))).toBe('open')
-  })
-
-  it('sel=[open] при sets.open=[open,triage] → null (strict equality policy)', () => {
-    const customSets = { ...sets, open: ['open', 'triage'] as IssueStatus[] }
-    expect(resolveKpiFilter(make(['open'], { sets: customSets }))).toBeNull()
+  it('does not highlight Ready for a manual selection of active statuses', () => {
+    expect(resolveKpiFilter(make(['open']))).toBeNull()
+    expect(resolveKpiFilter(make(['open', 'triage']))).toBeNull()
   })
 
   it('sel=[blocked] → blocked', () => {

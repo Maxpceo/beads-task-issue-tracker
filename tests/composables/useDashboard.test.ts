@@ -51,6 +51,7 @@ describe('useDashboard', () => {
     statuses.value = []
     exclusions.value = { status: [], priority: [], type: [], labels: [], assignee: [] }
     vi.mocked(bdReady).mockReset()
+    useDashboard(ref([])).clearStats()
     vi.mocked(logFrontend).mockClear()
     vi.mocked(computeStatsFromIssues).mockClear()
   })
@@ -61,7 +62,7 @@ describe('useDashboard', () => {
     rows.push({ ...makeIssue('hidden'), status: 'review', labels: ['gt:slot'] })
     exclusions.value.labels = ['gt:slot']
     const { updateFromPollData, stats, inProgressIssues, blockedIssues } = useDashboard(ref(rows))
-    updateFromPollData([])
+    updateFromPollData({ readyIssues: [] })
     expect(stats.value?.inProgress).toBe(0)
     statuses.value = ['review', 'acceptance', 'inreview', 'blocked', 'archived'].map(name => ({
       name, category: name === 'archived' ? 'done' : 'wip', label: name, isBuiltIn: name === 'blocked',
@@ -92,7 +93,7 @@ describe('useDashboard', () => {
       { ...makeIssue('blocked'), status: 'blocked' },
     ])
     const { updateFromPollData, stats, inProgressIssues, blockedIssues } = useDashboard(issues)
-    updateFromPollData([])
+    updateFromPollData({ readyIssues: [] })
     expect(inProgressIssues.value).toHaveLength(1)
     expect(blockedIssues.value).toHaveLength(1)
     issues.value = issues.value.map(issue => ({ ...issue, status: 'closed' }))
@@ -106,12 +107,53 @@ describe('useDashboard', () => {
     const event = { ...makeIssue('system'), type: 'event' }
     const rows = [task, event]
     const { fetchStats, updateFromPollData, readyIssues, stats } = useDashboard(ref(rows))
-    await fetchStats(Promise.resolve(rows))
+    vi.mocked(bdReady).mockResolvedValueOnce(rows)
+    await fetchStats()
     expect(readyIssues.value).toEqual([task])
     expect(stats.value?.ready).toBe(1)
-    updateFromPollData([event])
+    updateFromPollData({ readyIssues: [event] })
     expect(readyIssues.value).toEqual([])
     expect(stats.value?.ready).toBe(0)
+  })
+
+  it('uses the same CLI rows and live exclusions for a direct refresh, poll and Ready selection', async () => {
+    const task = makeIssue('ordinary')
+    const hidden = { ...makeIssue('hidden'), labels: ['gt:slot'] }
+    const waiting = makeIssue('waiting')
+    const rows = ref([task, hidden, waiting, makeIssue('other')])
+    const page = useDashboard(rows)
+    const dialog = useDashboard(rows)
+    const filters = { status: [], priority: [], type: [], assignee: [], labels: [], search: '' }
+    const selected = () => filterIssues(rows.value, filters, exclusions.value, [], page.readyIssues.value)
+    exclusions.value.labels = ['gt:slot']
+    vi.mocked(bdReady).mockResolvedValueOnce([task, hidden])
+    await dialog.fetchStats()
+    expect(selected()).toEqual([task])
+    expect(page.stats.value?.ready).toBe(1)
+    page.updateFromPollData({ readyIssues: [task, hidden] })
+    expect(selected()).toEqual([task])
+    page.updateFromPollData({ readyIssues: [task, hidden, waiting] })
+    expect(selected()).toEqual([task, waiting])
+    expect(page.stats.value?.ready).toBe(2)
+    exclusions.value.labels = []
+    expect(selected()).toEqual([task, hidden, waiting])
+    expect(page.stats.value?.ready).toBe(3)
+    filters.search = 'other'
+    expect(selected()).toEqual([makeIssue('other')])
+  })
+
+  it('distinguishes a rejected query from a confirmed empty list and clears the error on recovery', async () => {
+    const page = useDashboard(ref([makeIssue('a')]))
+    vi.mocked(bdReady).mockRejectedValueOnce('direct failure')
+    await page.fetchStats()
+    expect(page.error.value).toBe('direct failure')
+    expect(page.stats.value).toMatchObject({ total: 1, ready: null })
+    page.updateFromPollData({ readyIssues: null, readyError: 'poll failure' })
+    expect(page.error.value).toBe('poll failure')
+    expect(page.stats.value?.ready).toBeNull()
+    page.updateFromPollData({ readyIssues: [] })
+    expect(page.error.value).toBeNull()
+    expect(page.stats.value?.ready).toBe(0)
   })
 
   // Race success-path: path changes after bdReady resolves — readyIssues must not be overwritten

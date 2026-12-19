@@ -1,31 +1,35 @@
 import { computed, ref, type Ref } from 'vue'
 import { isSystemIssueType, type Issue, type DashboardStats } from '~/types/issue'
-import { bdReady, logFrontend } from '~/utils/bd-api'
+import { bdReady, logFrontend, type PollData } from '~/utils/bd-api'
 import { applyExclusions, computeStatsFromIssues, isIssueBlocked } from '~/utils/issue-helpers'
 import { computeInProgressKpiStatuses } from '~/utils/workflow-statuses'
 import { useBeadsPath } from '~/composables/useBeadsPath'
 import { useExclusionFilters } from '~/composables/useExclusionFilters'
 import { useStatuses } from '~/composables/useStatuses'
 
+type ReadyData = Pick<PollData, 'readyIssues' | 'readyError'>
+
+// A dialog's direct refresh and the page's background poll update the same snapshot.
+const snapshot = ref<(ReadyData & { path: string }) | null>(null)
+
 /** Use the live list: actions in issue dialogs can replace the entire array between polls. */
 export function useDashboard(issues: Ref<Issue[]>) {
-  const loadedPath = ref<string | null>(null)
-  const readyIssues = ref<Issue[]>([])
   const isLoading = ref(false)
-  const error = ref<string | null>(null)
-
   const { beadsPath } = useBeadsPath()
   const { exclusions } = useExclusionFilters()
   const { statuses } = useStatuses()
 
+  const current = computed(() => snapshot.value?.path === beadsPath.value ? snapshot.value : null)
+  const error = computed(() => current.value?.readyError ?? null)
+  const visible = (rows: Issue[]) => applyExclusions(rows, exclusions.value).filter(issue => !isSystemIssueType(issue.type))
+  const readyIssues = computed(() => current.value?.readyIssues ? visible(current.value.readyIssues) : [])
+
   // A warm issue snapshot can arrive before bd statuses. Recompute locally when the catalog changes.
-  const visibleIssues = computed(() => {
-    if (loadedPath.value !== beadsPath.value) return null
-    return applyExclusions(issues.value, exclusions.value).filter(issue => !isSystemIssueType(issue.type))
-  })
+  const visibleIssues = computed(() => current.value ? visible(issues.value) : null)
   const stats = computed<DashboardStats | null>(() => {
     if (!visibleIssues.value) return null
-    return { ...computeStatsFromIssues(visibleIssues.value, statuses.value), ready: readyIssues.value.length }
+    const ready = current.value?.readyIssues ? readyIssues.value.length : null
+    return { ...computeStatsFromIssues(visibleIssues.value, statuses.value), ready }
   })
   const inProgressIssues = computed(() => {
     const group = computeInProgressKpiStatuses(statuses.value)
@@ -33,61 +37,34 @@ export function useDashboard(issues: Ref<Issue[]>) {
   })
   const blockedIssues = computed(() => (visibleIssues.value ?? []).filter(isIssueBlocked))
 
-  // Helper to get the current path
-  const getPath = () => beadsPath.value && beadsPath.value !== '.' ? beadsPath.value : undefined
+  const updateFromPollData = ({ readyIssues, readyError }: ReadyData) => {
+    snapshot.value = { path: beadsPath.value, readyIssues, readyError }
+  }
 
-  // Prefetch bdReady data — call this before fetchIssues to overlap the two API calls
-  const prefetchReady = () => bdReady(getPath()).catch(() => [] as Issue[])
-
-  // Optional prefetchedReady: a Promise<Issue[]> from prefetchReady() already in flight
-  const fetchStats = async (prefetchedReady?: Promise<Issue[]>) => {
+  const fetchStats = async () => {
     isLoading.value = true
-    error.value = null
     const pathAtStart = beadsPath.value
-
     try {
-      // Use prefetched ready data if available, otherwise fetch now
-      const readyData = prefetchedReady
-        ? await prefetchedReady
-        : await bdReady(getPath())
-
+      const readyIssues = await bdReady(pathAtStart && pathAtStart !== '.' ? pathAtStart : undefined)
       if (beadsPath.value !== pathAtStart) {
         logFrontend('debug', `[fetchStats] bail: path ${pathAtStart}→${beadsPath.value}`).catch(() => {})
         return
       }
-
-      // Compute stats from issues only after the path-guard — otherwise a stale
-      // call from an old project would overwrite the current project's stats
-      // before bailing out.
-      updateFromPollData(readyData)
+      updateFromPollData({ readyIssues })
     } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
       if (beadsPath.value !== pathAtStart) {
-        const msg = e instanceof Error ? e.message : String(e)
         logFrontend('warn', `[fetchStats] suppressed stale-path error: ${msg} (was=${pathAtStart})`).catch(() => {})
         return
       }
-      error.value = e instanceof Error ? e.message : 'Failed to fetch dashboard stats'
+      updateFromPollData({ readyIssues: null, readyError: msg })
     } finally {
-      if (beadsPath.value === pathAtStart) {
-        isLoading.value = false
-      }
+      if (beadsPath.value === pathAtStart) isLoading.value = false
     }
   }
 
-  /**
-   * Update dashboard from pre-fetched poll data (no API calls needed).
-   * Used by the batched polling system to avoid separate bdReady call.
-   */
-  const updateFromPollData = (readyData: Issue[]) => {
-    loadedPath.value = beadsPath.value
-    readyIssues.value = (readyData ?? []).filter(issue => !isSystemIssueType(issue.type))
-  }
-
-  // Clear all stats data (used when removing last favorite)
   const clearStats = () => {
-    loadedPath.value = null
-    readyIssues.value = []
-    error.value = null
+    snapshot.value = null
   }
 
   return {
@@ -97,7 +74,6 @@ export function useDashboard(issues: Ref<Issue[]>) {
     blockedIssues,
     isLoading,
     error,
-    prefetchReady,
     fetchStats,
     computeStatsFromIssues,
     updateFromPollData,
