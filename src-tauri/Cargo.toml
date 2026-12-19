@@ -1,6 +1,6 @@
 [package]
 name = "beads-issue-tracker"
-version = "2.5.1"
+version = "2.5.2"
 description = "Beads Task-Issue Tracker - Desktop app for managing bd Beads issues"
 authors = ["Maksim Posudevskii <maxpceo@gmail.com>"]
 license = "MIT"

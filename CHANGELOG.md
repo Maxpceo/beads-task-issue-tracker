@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [2.5.2] - 2026-12-19
+
+### Highlights
+
+- **Missing issues are back** — previously hidden tasks now appear automatically, with no changes to your Beads data.
+
 ### Fixed
 
 - Issues with structured Beads metadata no longer disappear from the issue list and dashboard.
