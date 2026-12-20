@@ -131,11 +131,8 @@ echo -e "${YELLOW}[4/5] Проверка bd CLI...${NC}"
 if command -v bd &> /dev/null; then
     BD_VERSION=$(bd --version 2>/dev/null | head -1 || echo "unknown")
     echo -e "${GREEN}bd $BD_VERSION — готов${NC}"
-elif command -v br &> /dev/null; then
-    BR_VERSION=$(br --version 2>/dev/null | head -1 || echo "unknown")
-    echo -e "${GREEN}br $BR_VERSION — готов${NC}"
 else
-    echo -e "${YELLOW}⚠ bd/br CLI не найден — приложение запустится, но без трекера задач${NC}"
+    echo -e "${YELLOW}⚠ bd CLI не найден — приложение запустится, но без трекера задач${NC}"
 fi
 echo ""
 

@@ -9,11 +9,11 @@ A lightweight, standalone desktop application for managing [Beads](https://githu
 
 ## Why This App?
 
-[Beads](https://github.com/steveyegge/beads) is an AI-native issue tracker that stores issues directly in your codebase (in a `.beads` folder). Compatible with both [`br`](https://github.com/Dicklesworthstone/beads_rust) (Rust, recommended) and [`bd`](https://github.com/steveyegge/beads) (Go).
+[Beads](https://github.com/steveyegge/beads) is an AI-native issue tracker that stores issues directly in your codebase (in a `.beads` folder). Tracker uses the [`bd` CLI](https://github.com/steveyegge/beads).
 
 > **A human interface for AI-piloted issue tracking**
 >
-> The Beads CLI (`br` or `bd`) is designed for AI agents — they create issues, update statuses, and pilot workflows programmatically. But **humans need visibility and control** over what the AI is doing.
+> The Beads CLI (`bd`) is designed for AI agents — they create issues, update statuses, and pilot workflows programmatically. But **humans need visibility and control** over what the AI is doing.
 >
 > This application lets you **observe** what the AI is driving, and **step in** to edit, correct, or redirect at any point. The workflow is collaborative — the AI pilots through the CLI, and you use this app as your control panel.
 
@@ -40,7 +40,7 @@ The app watches the project's `.beads` directory for changes made by AI agents o
 - **Navigate** to any dependency or relation by clicking its row (short ID + title)
 - **Blocked indicator** in the issue table for issues with unresolved blockers
 - **Add/remove relations** (`relates-to`, `duplicates`, `supersedes`, `caused-by`, etc.) between any issues, including closed ones
-- **Dynamic relation types** adapted to your CLI client (`bd` or `br`)
+- **Issue relations** supported by `bd`
 
 ### Core
 
@@ -89,7 +89,7 @@ The app watches the project's `.beads` directory for changes made by AI agents o
 ### Settings & Tools
 
 - **English + Russian UI**: The interface is fully localized in English and Russian. The language is auto-detected from your system (`navigator.language`); you can override it at any time via Settings → Language (Auto / English / Русский). The choice is persisted to `localStorage['beads:locale']` and takes effect immediately without a restart
-- **Dual CLI support**: Auto-detects [`br`](https://github.com/Dicklesworthstone/beads_rust) (Rust, recommended) and [`bd`](https://github.com/steveyegge/beads) (Go) — switch between them via Settings (`Cmd/Ctrl+,`), feature profiles adapt automatically
+- **CLI compatibility**: Tracker checks the installed `bd` version before opening a project.
 - **Status Color Overrides**: Assign a custom solid color or two-stop gradient to any status badge in Settings. Changes apply instantly across the entire app and are persisted per project. A Reset button returns any badge to its default theme color
 - **Theme System**: 4 themes — Classic Light, Classic Dark, Dark Flat, and Neon — with per-theme badge styling, glow effects, and one-click cycling via the header icon
 - **Debug Panel**: Live log viewer with auto-refresh, accessible via `Cmd/Ctrl+Shift+L`
@@ -119,30 +119,7 @@ This means the attachment storage lives inside the `.beads` directory and gets v
 
 ## Prerequisites
 
-> **Important**: This app requires a Beads CLI to be installed on your system. It acts as a graphical interface for the Beads command-line tool.
-
-### Recommended: `br` (beads_rust)
-
-[**beads_rust**](https://github.com/Dicklesworthstone/beads_rust) (`br`) is the **recommended CLI** — it's faster, more optimized, and built on the proven SQLite + JSONL architecture.
-
-1. **Install `br`** — follow the instructions at [github.com/Dicklesworthstone/beads_rust](https://github.com/Dicklesworthstone/beads_rust)
-
-2. **Initialize Beads in your project**
-
-   ```bash
-   cd your-project
-   br init
-   ```
-
-3. **Verify installation**
-
-   ```bash
-   br --version
-   ```
-
-The app **auto-detects** which CLI is installed. You can switch between `br` and `bd` at any time via **Settings** (`Cmd/Ctrl+,`).
-
-### Also supported: `bd` (Go)
+Tracker requires `bd`. If a previous profile selected `br`, the project stays closed until you choose **Use bd**. This choice does not authorize any data migration.
 
 The app detects the installed [Beads CLI](https://github.com/steveyegge/beads) (`bd`) version and adapts its behavior accordingly. Compatibility testing targets the locally installed version and the latest stable release. Older versions may work but are not actively tested.
 
@@ -151,9 +128,7 @@ The app detects the installed [Beads CLI](https://github.com/steveyegge/beads) (
 curl -fsSL https://raw.githubusercontent.com/steveyegge/beads/main/scripts/install.sh | bash
 ```
 
-### Using Both Side by Side
-
-`br` and `bd` can be installed simultaneously. The app lets you switch between them at any time via Settings — useful for comparing behavior or transitioning gradually.
+Run `bd version` to verify installation. For a new project, run `bd init` in the project directory.
 
 ## Installation
 

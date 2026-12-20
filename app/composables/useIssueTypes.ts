@@ -1,6 +1,5 @@
 import { computed, shallowRef, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
-import { useBeadsPath } from '~/composables/useBeadsPath'
 import { useCliClient } from '~/composables/useCliClient'
 import { isSystemIssueType, LEGACY_ISSUE_TYPES, type IssueType } from '~/types/issue'
 import { logFrontend } from '~/utils/bd-api'
@@ -15,10 +14,10 @@ const projectTypes = shallowRef<readonly IssueType[]>(LEGACY_ISSUE_TYPES)
 
 // One request per active project, shared by the editor and both filters.
 if (import.meta.client) {
-  const { beadsPath } = useBeadsPath()
-  const { cliBinary } = useCliClient()
-  watch([beadsPath, cliBinary], async ([path], _, onCleanup) => {
+  const { catalogPath } = useCliClient()
+  watch(catalogPath, async (path, _, onCleanup) => {
     projectTypes.value = LEGACY_ISSUE_TYPES
+    if (!path) return
     let stale = false
     onCleanup(() => { stale = true })
     try {

@@ -59,7 +59,7 @@ const { statuses } = useStatuses()
 const { columns, toggleColumn, setColumns, resetColumns } = useColumnConfig()
 const { beadsPath, hasStoredPath } = useBeadsPath()
 const { success: notifySuccess, error: notifyError, warning: notifyWarning } = useNotification()
-const { isBr, init: initCliClient } = useCliClient()
+const { setCatalogPath } = useCliClient()
 
 // Global keyboard shortcuts (Cmd+K palette)
 useGlobalShortcuts()
@@ -89,7 +89,6 @@ const {
   expandEpic,
   // Actions
   fetchIssues,
-  searchIssues,
   fetchPollData,
   warmUpFromCache,
   applyWarmUpSnapshot,
@@ -107,7 +106,7 @@ const { check: checkForUpdates, startPeriodicCheck, stopPeriodicCheck } = useUpd
 const { showDebugPanel, showSettingsDialog } = useAppMenu()
 const { needsRepair, affectedProject, isRepairing, repairError, repairProgress, repair: repairDatabase, repairAll, dismiss: dismissRepair } = useRepairDatabase()
 const { needsMigration, affectedProject: migrateAffectedProject, isMigrating, migrateError, migrate: migrateToDolt, checkProject: checkMigrationNeeded, dismiss: dismissMigration } = useMigrateToDolt()
-const { needsMigration: needsRefsMigration, refCount: refsRefCount, isMigrating: isRefsMigrating, migrateError: refsMigrateError, checkProject: checkRefsMigration, migrate: migrateRefs, dismiss: dismissRefsMigration } = useMigrateRefs()
+const { needsMigration: needsRefsMigration, refCount: refsRefCount, folderCount: refsFolderCount, affectedProject: refsProject, isMigrating: isRefsMigrating, migrateError: refsMigrateError, checkProject: checkRefsMigration, migrate: migrateRefs, dismiss: dismissRefsMigration } = useMigrateRefs()
 
 // Sidebar resize
 const { isLeftSidebarOpen, isRightSidebarOpen, leftSidebarWidth, rightSidebarWidth, isResizing, startResizeLeft, startResizeRight } = useSidebarResize()
@@ -174,8 +173,7 @@ const openFolderPicker = () => {
 
 const handleOnboardingFolderSelect = async (path: string) => {
   setPath(path)
-  await fetchIssues()
-  fetchStats()
+  await handlePathChange()
 }
 
 // Edit context for header
@@ -309,14 +307,6 @@ const { start: startPolling, stop: stopPolling } = useAdaptivePolling(
   },
 )
 
-// A schema refusal must not trigger changes to attachment files.
-async function checkRefsAfterRead() {
-  const result = await checkRefsMigration()
-  if (result === 'just_migrated' || (result && await migrateRefs())) {
-    notifySuccess(t('page.notifications.attachmentsMigrated'), t('page.notifications.attachmentsMigratedDesc'))
-  }
-}
-
 onMounted(async () => {
   // [perf:app_boot] Mark the moment onMounted fires so we can attribute cold-open latency
   // between (a) mount→first-poll-trigger and (b) first-poll-trigger→first-data-ready.
@@ -324,9 +314,6 @@ onMounted(async () => {
   checkViewport()
   if (import.meta.client) {
     window.addEventListener('resize', checkViewport)
-
-    // Detect CLI client (br vs bd) for feature gating
-    await initCliClient()
 
     // Check for updates after initial load + start periodic check (hourly)
     // (these don't call bd CLI, safe to run before migration check)
@@ -336,11 +323,12 @@ onMounted(async () => {
 
   // Only fetch data if not in onboarding mode
   if (!showOnboarding.value) {
-    // Check migration BEFORE any bd command — bd >= 0.52 auto-migrates on any
-    // bd call (like `bd list`, `bd mtime`), which would bypass our migration modal
-    // that preserves labels, deps, comments, and attachments.
+    // Do not let ordinary project reads bypass the migration dialog.
+    const initialPath = beadsPath.value
     const migrationNeeded = await checkMigrationNeeded()
+    if (initialPath !== beadsPath.value) return
     if (!migrationNeeded) {
+      setCatalogPath(initialPath)
       if (import.meta.client) {
         // Start change detection — native file watcher
         if (beadsPath.value) {
@@ -383,7 +371,7 @@ onMounted(async () => {
         const readyData = await fetchPollData()
         if (readyData) {
           updateFromPollData(readyData)
-          await checkRefsAfterRead()
+          await checkRefsMigration()
         } else {
           await fetchStats()
         }
@@ -418,7 +406,7 @@ const {
   handleDeleteIssue, handleCloseIssue, handleReopenIssue,
   handleAttachImage, confirmDetachImage,
   confirmRemoveDependency, openAddBlockerDialog, openAddRelationDialog, confirmRemoveRelation,
-  bdDotNotationParent, availableIssuesForDeps, initRelationTypes,
+  bdDotNotationParent, availableIssuesForDeps, availableRelationTypes, initRelationTypes,
 } = useIssueDialogs()
 
 const leftSidebarStateBeforeEdit = ref<boolean | null>(null)
@@ -492,6 +480,7 @@ const handleMigrateToDolt = async () => {
   if (success) {
     notifySuccess(t('page.notifications.migrationComplete'), t('page.notifications.migrationCompleteDesc'))
 
+    setCatalogPath(beadsPath.value)
     // Start change detection + polling that were deferred during migration
     if (import.meta.client) {
       resumeScheduler()
@@ -512,8 +501,9 @@ const handleMigrateRefs = async () => {
   const success = await migrateRefs()
   if (success) {
     notifySuccess(t('page.notifications.attachmentsUpdated'), t('page.notifications.attachmentsUpdatedDesc'))
-    // Reload data after migration
+    // The preview holds absolute paths, so refresh the open issue as well as the list.
     await fetchIssues()
+    if (selectedIssue.value) await fetchIssue(selectedIssue.value.id)
     await fetchStats()
   }
 }
@@ -524,6 +514,8 @@ let pathChangeGeneration = 0  // Guard against concurrent handlePathChange calls
 const handlePathChange = async () => {
   // Increment generation — any in-flight handlePathChange with an older generation will bail out
   const thisGeneration = ++pathChangeGeneration
+  setCatalogPath(null)
+  dismissRefsMigration()
 
   // Поднимаем флаг до любого await, чтобы watch на filters не запускал fetchIssues
   // пока мы переключаем проект. finally гарантирует декремент даже при early-return.
@@ -562,6 +554,17 @@ const handlePathChange = async () => {
       return
     }
 
+    const migrationNeeded = await checkMigrationNeeded()
+    if (thisGeneration !== pathChangeGeneration) return
+    if (migrationNeeded) {
+      clearIssues()
+      clearStats()
+      isLoading.value = false
+      return
+    }
+    setCatalogPath(beadsPath.value)
+    if (!availableRelationTypes.value.length) initRelationTypes()
+
     // Stale-while-revalidate: try to prefill UI from the on-disk PollData snapshot.
     // If we have a warm snapshot, skip the clearIssues/clearStats wipe so the user
     // sees the last-known state instantly while fresh data loads in parallel below.
@@ -599,11 +602,9 @@ const handlePathChange = async () => {
 
     try {
       const tPreflight = performance.now()
-      // Pre-flight checks in parallel: cleanup stale locks + migration check + mtime reset
-      const [, , migrationNeeded] = await Promise.all([
+      await Promise.all([
         bdCleanupStaleLocks(beadsPath.value),
         bdResetMtime(),
-        checkMigrationNeeded(),
       ])
       perfPreflight = performance.now() - tPreflight
 
@@ -611,36 +612,28 @@ const handlePathChange = async () => {
         return
       }
 
-      if (!migrationNeeded) {
-        // Register new project with probe before fetching (probe needs to know the project)
-        await ensureProbeRegistration(beadsPath.value)
-
-        if (thisGeneration !== pathChangeGeneration) {
-          return
-        }
-
-        // IMPORTANT: bd commands must run sequentially — concurrent Dolt embedded access
-        // causes SIGSEGV crashes (nil pointer dereference in dolthub/driver).
-        // Use batched fetchPollData (1 IPC: bd list + bd ready) + updateFromPollData
-        // to avoid a redundant bd ready cold-start from fetchStats.
-        // skipNotifications: cross-project diff would otherwise fire "deleted" toasts for every issue in the old project.
-        const tFetchIssues = performance.now()
-        const readyData = await fetchPollData({ skipNotifications: true })
-        perfFetchIssues = performance.now() - tFetchIssues
-
-        const tFetchStats = performance.now()
-        if (readyData) {
-          updateFromPollData(readyData)
-          await checkRefsAfterRead()
-        } else {
-          // Poll failed — fall back to stats computation without ready data
-          await fetchStats()
-        }
-        perfFetchStats = performance.now() - tFetchStats
-      } else {
-        // Keep polling and sync stopped until conversion succeeds or the project changes.
+      // Register new project with probe before fetching (probe needs to know the project)
+      await ensureProbeRegistration(beadsPath.value)
+      if (thisGeneration !== pathChangeGeneration) {
         return
       }
+      // IMPORTANT: bd commands must run sequentially — concurrent Dolt embedded access
+      // causes SIGSEGV crashes (nil pointer dereference in dolthub/driver).
+      // Use batched fetchPollData (1 IPC: bd list + bd ready) + updateFromPollData
+      // to avoid a redundant bd ready cold-start from fetchStats.
+      // skipNotifications: cross-project diff would otherwise fire "deleted" toasts for every issue in the old project.
+      const tFetchIssues = performance.now()
+      const readyData = await fetchPollData({ skipNotifications: true })
+      perfFetchIssues = performance.now() - tFetchIssues
+      const tFetchStats = performance.now()
+      if (readyData) {
+        updateFromPollData(readyData)
+        await checkRefsMigration()
+      } else {
+        // Poll failed — fall back to stats computation without ready data
+        await fetchStats()
+      }
+      perfFetchStats = performance.now() - tFetchStats
     } catch (e) {
       // Don't let pre-flight errors block the app — log and continue
       logFrontend('error', '[handlePathChange] Error during project switch: ' + (e instanceof Error ? e.message : String(e))).catch(() => {})
@@ -670,6 +663,8 @@ const handlePathChange = async () => {
 }
 
 const handleReset = () => {
+  setCatalogPath(null)
+  dismissRefsMigration()
   // Last project removed - clear all data to show onboarding
   clearIssues()
   clearStats()
@@ -874,23 +869,10 @@ const navigationBackTarget = computed(() => {
 
 const searchValue = ref(filters.value.search || '')
 
-// Debounced search: 180ms for bd (client-side), 300ms kept for br (server-side)
+// Search the full bd list locally, including comments.
 watchDebounced(searchValue, async (value) => {
-  const term = value.trim()
-  if (isBr.value && term) {
-    // br: delegate to full-text search via Tauri — skip client-side setSearch
-    // to avoid flickering (client-side filter would render first, then br results replace)
-    await searchIssues(term)
-  } else if (isBr.value && !term) {
-    // br: search cleared — restore the full list
-    await searchIssues('')
-    setSearch('')
-    await fetchIssues()
-  } else {
-    // bd: client-side filtering with debounce 180ms to avoid jitter on large projects
-    setSearch(value)
-    await fetchIssues({ ignoreFilters: !!term })
-  }
+  setSearch(value)
+  await fetchIssues({ ignoreFilters: !!value.trim() })
 }, { debounce: 180 })
 
 // Available labels computed from all issues
@@ -972,7 +954,7 @@ const handleKpiClick = (kpi: KpiFilter) => {
   } else if (kpi === 'total') {
     setAllFilters()
   } else if (kpi === 'ready') {
-    readyOnly.value = !isBr.value || !searchValue.value.trim()
+    readyOnly.value = true
   } else if (kpi === 'in_progress') {
     setStatusFilter([...kpiStatusSets.value.inProgress])
   } else if (kpi === 'blocked') {
@@ -1658,7 +1640,7 @@ watch(
     </Dialog>
 
     <!-- Attachment Refs Migration Dialog -->
-    <Dialog :open="needsRefsMigration" @update:open="(v: boolean) => { if (!v) dismissRefsMigration() }">
+    <Dialog :open="needsRefsMigration" @update:open="(v: boolean) => { if (!v && !isRefsMigrating) dismissRefsMigration() }">
       <DialogContent class="sm:max-w-[480px]">
         <DialogHeader>
           <DialogTitle class="flex items-center gap-2">
@@ -1672,8 +1654,8 @@ watch(
             <p class="text-muted-foreground">
               {{ t('page.dialogs.attachmentRefs.backupNote') }}
             </p>
-            <p class="bg-muted p-2 rounded text-xs font-mono">
-              {{ t('page.dialogs.attachmentRefs.counter', { count: refsRefCount }, refsRefCount) }}
+            <p v-if="refsProject" class="bg-muted p-2 rounded text-xs font-mono">
+              {{ t('page.dialogs.attachmentRefs.counter', { count: refsRefCount, folders: refsFolderCount }) }}
             </p>
             <p v-if="refsMigrateError" class="text-destructive text-sm" role="alert">
               {{ t('page.dialogs.attachmentRefs.error', { message: refsMigrateError }) }}
@@ -1684,7 +1666,7 @@ watch(
           <Button variant="outline" :disabled="isRefsMigrating" @click="dismissRefsMigration">
             {{ t('common.later') }}
           </Button>
-          <Button :disabled="isRefsMigrating" class="bg-dolt hover:bg-dolt-hover text-black" @click="handleMigrateRefs">
+          <Button v-if="refsProject" :disabled="isRefsMigrating" class="bg-dolt hover:bg-dolt-hover text-black" @click="handleMigrateRefs">
             <svg v-if="isRefsMigrating" class="animate-spin -ml-1 mr-2 h-4 w-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" aria-hidden="true">
               <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
               <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>

@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { computed, ref } from 'vue'
+import { invoke } from '@tauri-apps/api/core'
 
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: vi.fn() }) }))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string, values?: object) => [key, values] }) }))
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 vi.mock('~/utils/bd-api', () => ({}))
 
 type IssueLabel = { id: string; title: string }
@@ -11,14 +13,21 @@ async function setup(list: IssueLabel[] = [], fresh: IssueLabel | null = null) {
   const selectedIssue = ref<IssueLabel | null>({ id: 'demo-1', title: 'Selected' })
   vi.stubGlobal('ref', ref)
   vi.stubGlobal('computed', computed)
-  vi.stubGlobal('useBeadsPath', () => ({}))
-  const fetchStats = vi.fn()
+  vi.stubGlobal('useBeadsPath', () => ({ beadsPath: ref('/tmp/demo') }))
+  vi.stubGlobal('useAttachments', () => ({ clearCache: vi.fn() }))
+  const fetchStats = vi.fn().mockResolvedValue(undefined)
+  const closeIssue = vi.fn()
+  const error = vi.fn()
+  const warning = vi.fn()
+  const issueError = ref<string | null>(null)
   const addDependency = vi.fn().mockResolvedValue(true)
   const removeDependency = vi.fn().mockResolvedValue(true)
   const success = vi.fn()
-  vi.stubGlobal('useNotification', () => ({ success, error: vi.fn() }))
+  vi.stubGlobal('useNotification', () => ({ success, error, warning }))
   vi.stubGlobal('useIssues', () => ({
     dashboard: { fetchStats },
+    closeIssue,
+    error: issueError,
     addDependency,
     removeDependency,
     selectedIssue,
@@ -29,7 +38,7 @@ async function setup(list: IssueLabel[] = [], fresh: IssueLabel | null = null) {
     },
   }))
   const { useIssueDialogs } = await import('~/composables/useIssueDialogs')
-  return { dialogs: useIssueDialogs(), selectedIssue, fetchStats, addDependency, removeDependency, success }
+  return { dialogs: useIssueDialogs(), selectedIssue, fetchStats, addDependency, removeDependency, success, closeIssue, error, warning, issueError }
 }
 
 afterEach(() => vi.unstubAllGlobals())
@@ -80,4 +89,36 @@ describe('delete confirmation titles', () => {
     await dialogs.handleDeleteIssue()
     expect(dialogs.deleteTargetTitles.value).toEqual(['demo-2', 'Selected'])
   })
+})
+
+it('only notifies success and refreshes Ready after a confirmed close', async () => {
+  const { dialogs, closeIssue, success, error, fetchStats } = await setup()
+  closeIssue.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+  await dialogs.confirmClose()
+  expect(error).toHaveBeenCalledOnce()
+  expect(success).not.toHaveBeenCalled()
+  expect(fetchStats).not.toHaveBeenCalled()
+  await dialogs.confirmClose()
+  expect(success).toHaveBeenCalledOnce()
+  expect(fetchStats).toHaveBeenCalledOnce()
+  expect(error).toHaveBeenCalledOnce()
+})
+
+it('shows a refresh warning without losing the close success or Ready update', async () => {
+  const { dialogs, closeIssue, issueError, success, warning, error, fetchStats } = await setup()
+  closeIssue.mockResolvedValueOnce(true)
+  issueError.value = 'refresh refused'
+  await dialogs.confirmClose()
+  expect(success).toHaveBeenCalledOnce()
+  expect(warning).toHaveBeenCalledWith(['notifications.issue.refreshFailed', undefined], 'refresh refused', { issueId: 'demo-1' })
+  expect(error).not.toHaveBeenCalled()
+  expect(fetchStats).toHaveBeenCalledOnce()
+})
+
+it('reports conflicting attachment folders once for a multi-file copy', async () => {
+  const { dialogs, error } = await setup()
+  vi.mocked(invoke).mockRejectedValueOnce('Conflicting attachment folders: demo-1 and 1')
+  await dialogs.handleAttachImage(['a.md', 'b.md'])
+  expect(invoke).toHaveBeenCalledOnce()
+  expect(error).toHaveBeenCalledWith(['notifications.issue.attachmentConflict', { full: 'demo-1', short: '1' }])
 })

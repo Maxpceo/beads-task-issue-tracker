@@ -1,7 +1,7 @@
 /**
  * External reference encoding utilities
  *
- * Uses `|` as separator instead of `\n` to avoid br JSONL validation errors.
+ * Uses `|` as separator instead of `\n` to keep references on a single line.
  * splitRefs() handles both `|` (new) and `\n` (legacy) transparently.
  */
 

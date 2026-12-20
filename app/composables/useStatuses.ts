@@ -1,7 +1,6 @@
 import { shallowRef, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { logFrontend } from '~/utils/bd-api'
-import { useBeadsPath } from '~/composables/useBeadsPath'
 import { useCliClient } from '~/composables/useCliClient'
 
 export interface StatusMeta {
@@ -49,16 +48,17 @@ export const BUILTIN_FALLBACK: StatusMeta[] = [
   { name: 'hooked', label: 'HOOKED', category: 'wip', isBuiltIn: true },
 ]
 
-const { beadsPath } = useBeadsPath()
+const { catalogPath } = useCliClient()
 const statuses = shallowRef(BUILTIN_FALLBACK)
 const statusLoadFailed = shallowRef(false)
 let generation = 0
 
 async function refresh() {
-  const path = beadsPath.value
+  const path = catalogPath.value
   const request = ++generation
   statuses.value = BUILTIN_FALLBACK
   statusLoadFailed.value = false
+  if (!path) return
   try {
     const cwd = path && path !== '.' ? path : undefined
     const response = await invoke<BdStatusesResponse>('bd_statuses', { options: { cwd } })
@@ -75,10 +75,8 @@ async function refresh() {
   }
 }
 
-// Like bd types, a catalog belongs to the active project and CLI, not just a path.
 if (import.meta.client) {
-  const { cliBinary } = useCliClient()
-  watch([beadsPath, cliBinary], refresh, { immediate: true, flush: 'sync' })
+  watch(catalogPath, refresh, { immediate: true, flush: 'sync' })
 }
 
 /** Shared by the editor, filters, badges and dashboard. */

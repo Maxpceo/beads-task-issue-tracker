@@ -42,7 +42,7 @@ The **filesystem** is the sole source of truth for attachments. The `external_re
 
 ### Deleting an issue
 
-Tracker removes only `.beads/attachments/{short-id}/` after `bd delete` succeeds. If the command fails, all attachments stay in place. Tracker never purges folders based on `bd list`: even `--all` can omit issues such as gates.
+Tracker removes only the issue’s attachment directory after `bd delete` succeeds. If the command fails, all attachments stay in place. Tracker never purges folders based on `bd list`: even `--all` can omit issues such as gates.
 
 ## External References
 
@@ -54,7 +54,7 @@ The `external_ref` field is reserved for **real external references only**:
 
 ### UNIQUE Constraint
 
-`bd`/`br` enforce a `UNIQUE` constraint on `external_ref`. When an issue has no external reference, we pass an empty string `""` which is internally converted to `null` — no conflict, no sentinel needed.
+`bd` enforces a `UNIQUE` constraint on `external_ref`. When an issue has no external reference, we pass an empty string `""` which is internally converted to `null` — no conflict, no sentinel needed.
 
 ## Allowed File Types
 
@@ -68,7 +68,9 @@ The `external_ref` field is reserved for **real external references only**:
 - **v1**: Absolute file paths stored in `external_ref` (newline-separated)
 - **v2**: Compact `att:xxx.ext` format with `index.json` for display names
 - **v3** (current): Filesystem-only. `external_ref` cleaned of all attachment refs.
-  Marker file: `.beads/.migrated-refs-v3`
+  Marker file: `.beads/.migrated-attachments`
+
+Migration requires separate confirmation. Until then, Tracker reads and writes an existing full-ID folder instead of creating a competing short-ID folder. Migration renames folders to short IDs and normalizes references in `issues.jsonl`, clearing duplicate values after the first. Only the JSONL file is backed up before rewriting; folders and attachment files are not copied. Conflicting folder names stop migration.
 
 ## Related Files
 

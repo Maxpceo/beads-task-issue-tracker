@@ -3,10 +3,8 @@ import { ref, type Ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { logFrontend } from '~/utils/bd-api'
 
-let beadsPath: Ref<string>
-let cliBinary: Ref<string>
-vi.mock('~/composables/useCliClient', () => ({ useCliClient: () => ({ cliBinary }) }))
-vi.mock('~/composables/useBeadsPath', () => ({ useBeadsPath: () => ({ beadsPath }) }))
+let beadsPath: Ref<string | null>
+vi.mock('~/composables/useCliClient', () => ({ useCliClient: () => ({ catalogPath: beadsPath }) }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 vi.mock('~/utils/bd-api', () => ({ logFrontend: vi.fn(async () => {}) }))
 
@@ -20,8 +18,7 @@ describe('useIssueTypes', () => {
   beforeEach(() => {
     vi.resetModules()
     vi.clearAllMocks()
-    beadsPath = ref('/tmp/project-a')
-    cliBinary = ref('bd')
+    beadsPath = ref<string | null>('/tmp/project-a')
   })
 
   it('keeps system records in filters and editors but not new issue choices', async () => {
@@ -72,16 +69,15 @@ describe('useIssueTypes', () => {
     expect(logFrontend).not.toHaveBeenCalled()
   })
 
-  it('uses the same default cwd as issues and refreshes when switching clients', async () => {
-    beadsPath.value = '.'
+  it('waits for admission before loading the default cwd', async () => {
     vi.mocked(invoke)
-      .mockRejectedValueOnce(new Error('unknown command types'))
       .mockResolvedValueOnce({ ...catalog, custom_types: ['proposal'] })
-    cliBinary.value = 'br'
+    beadsPath.value = null
     const { useIssueTypes } = await import('~/composables/useIssueTypes')
     const { issueTypes } = useIssueTypes()
     expect(issueTypes.value).toEqual(legacy)
-    cliBinary.value = 'bd'
+    expect(invoke).not.toHaveBeenCalled()
+    beadsPath.value = '.'
     await Promise.resolve()
     expect(invoke).toHaveBeenLastCalledWith('bd_types', { options: { cwd: undefined } })
     expect(issueTypes.value).toContain('proposal')

@@ -32,8 +32,6 @@ dotenvy = "0.15"
 # over an IPC channel. `pnpm tauri:dev` passes `--features dev-mcp`; `tauri build` does
 # not, so the plugin is not linked in release. See CLAUDE.md → "AI-Driven UI Testing".
 tauri-plugin-mcp = { git = "https://github.com/P3GLEG/tauri-plugin-mcp", optional = true }
-
-[dev-dependencies]
 tempfile = "3"
 
 [features]

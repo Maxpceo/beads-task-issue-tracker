@@ -12,7 +12,7 @@ import { extractNonImageRefs, isUrl } from '~/utils/markdown'
 import { isIssueBlocked } from '~/utils/issue-helpers'
 import { formatDate, formatTime } from '~/utils/date-format'
 import { useLocale } from '~/composables/useLocale'
-import type { AttachmentFile } from '~/composables/useAttachments'
+import { attachmentFolderConflict, type AttachmentFile } from '~/composables/useAttachments'
 
 const { t } = useI18n()
 const { currentTheme } = useTheme()
@@ -33,15 +33,29 @@ const { listAttachments } = useAttachments()
 const attachedImages = ref<AttachmentFile[]>([])
 const attachedMarkdown = ref<AttachmentFile[]>([])
 
-const loadAttachments = async () => {
-  if (!props.issue?.id) return
-  const result = await listAttachments(props.issue.id)
-  attachedImages.value = result.images
-  attachedMarkdown.value = result.markdown
-}
+const attachmentError = ref('')
 
-// Reload when issue changes (watch the whole object so fetchIssue triggers reload)
-watch(() => props.issue, () => loadAttachments(), { immediate: true })
+// Ignore responses for an issue that is no longer being previewed.
+watch(() => props.issue, async (issue, _, onCleanup) => {
+  let stale = false
+  onCleanup(() => { stale = true })
+  attachmentError.value = ''
+  attachedImages.value = []
+  attachedMarkdown.value = []
+  if (!issue?.id) return
+  try {
+    const result = await listAttachments(issue.id)
+    if (stale) return
+    attachedImages.value = result.images
+    attachedMarkdown.value = result.markdown
+  } catch (error) {
+    if (stale) return
+    const conflict = attachmentFolderConflict(error)
+    attachmentError.value = conflict
+      ? t('notifications.issue.attachmentConflict', conflict)
+      : t('notifications.issue.attachmentReadFailed', { message: error instanceof Error ? error.message : String(error) })
+  }
+}, { immediate: true })
 
 // Total attachment count (images + markdown)
 const totalAttachments = computed(() => attachedImages.value.length + attachedMarkdown.value.length)
@@ -385,7 +399,8 @@ const formatEstimate = (minutes: number) => {
           {{ t('details.actions.attach') }}
         </Button>
       </div>
-      <div v-show="isAttachmentsOpen" class="mt-2 pl-4.5">
+      <p v-if="attachmentError" role="alert" class="mt-2 text-sm text-destructive break-all">{{ attachmentError }}</p>
+      <div v-show="isAttachmentsOpen && !attachmentError" class="mt-2 pl-4.5">
         <div v-if="totalAttachments > 0" class="space-y-3">
           <!-- Image thumbnails -->
           <div v-if="attachedImages.length > 0" class="flex flex-wrap gap-4">

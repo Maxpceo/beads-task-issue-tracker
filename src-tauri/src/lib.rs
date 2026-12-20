@@ -52,11 +52,17 @@ const POLL_MEMO_TTL_SECS: u64 = 60;
 static DOLT_COLDSTART_LOGGED: LazyLock<Mutex<std::collections::HashSet<String>>> =
     LazyLock::new(|| Mutex::new(std::collections::HashSet::new()));
 
-// [perf] Log the first `bd --version` spawn once per process (cold-FS indicator).
-static BD_VERSION_PROBE_LOGGED: AtomicBool = AtomicBool::new(false);
+type BdVersion = (u32, u32, u32);
 
-// Configurable CLI binary name (default: "bd")
-static CLI_BINARY: LazyLock<Mutex<String>> = LazyLock::new(|| Mutex::new("bd".to_string()));
+/// The validated path and capability cache become visible together, only after persistence.
+struct ActiveBd {
+    binary: String,
+    version: String,
+    tuple: BdVersion,
+}
+
+static ACTIVE_BD: Mutex<Option<ActiveBd>> = Mutex::new(None);
+static CLI_READY: AtomicBool = AtomicBool::new(false);
 
 // Global child process handle for beads-probe
 static PROBE_CHILD: LazyLock<Mutex<Option<std::process::Child>>> =
@@ -67,18 +73,6 @@ static PROBE_CHILD: LazyLock<Mutex<Option<std::process::Child>>> =
 // access the same database simultaneously. This serializes all bd calls per project.
 static BD_PROJECT_LOCKS: LazyLock<Mutex<HashMap<String, std::sync::Arc<Mutex<()>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
-
-// Cached CLI client info — detected once on first use
-// Stores: (client_type, major, minor, patch)
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum CliClient {
-    Bd,  // Original Go-based beads CLI
-    Br,  // beads_rust — frozen at classic SQLite+JSONL architecture, no daemon
-    Unknown,
-}
-
-static CLI_CLIENT_INFO: LazyLock<Mutex<Option<(CliClient, u32, u32, u32)>>> =
-    LazyLock::new(|| Mutex::new(None));
 
 // Conditional logging macros
 macro_rules! log_info {
@@ -1137,88 +1131,150 @@ struct AppConfig {
 }
 
 fn default_cli_binary() -> String {
-    // Auto-detect: prefer br (Rust), fallback to bd (Go)
-    for bin in &["br", "bd"] {
-        if let Ok(output) = std::process::Command::new(bin)
-            .arg("--version")
-            .current_dir(std::env::temp_dir())
-            .output()
-        {
-            if output.status.success() {
-                return bin.to_string();
-            }
-        }
-    }
-    // Neither found — default to br (will fail later with clear error)
-    "br".to_string()
+    "bd".into()
 }
 
-impl Default for AppConfig {
-    fn default() -> Self {
-        Self {
-            cli_binary: default_cli_binary(),
-        }
+fn load_config(path: &std::path::Path) -> Result<AppConfig, String> {
+    match fs::read(path) {
+        Ok(data) => serde_json::from_slice(&data).map_err(|e| format!("Invalid settings.json: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(AppConfig { cli_binary: default_cli_binary() }),
+        Err(e) => Err(format!("Cannot read settings.json: {e}")),
     }
 }
 
-fn get_config_path() -> PathBuf {
-    dirs::config_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("com.beads.manager")
-        .join("settings.json")
-}
-
-fn load_config() -> AppConfig {
-    let path = get_config_path();
-    if path.exists() {
-        match fs::read_to_string(&path) {
-            Ok(content) => match serde_json::from_str(&content) {
-                Ok(config) => return config,
-                Err(e) => log::warn!("[config] Failed to parse settings.json: {}", e),
-            },
-            Err(e) => log::warn!("[config] Failed to read settings.json: {}", e),
-        }
-    }
-    AppConfig::default()
-}
-
-fn save_config(config: &AppConfig) -> Result<(), String> {
-    let path = get_config_path();
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create config directory: {}", e))?;
-    }
-    let json = serde_json::to_string_pretty(config)
-        .map_err(|e| format!("Failed to serialize config: {}", e))?;
-    fs::write(&path, json)
-        .map_err(|e| format!("Failed to write config: {}", e))?;
+/// An interrupted write must never erase the old choice and look like a new profile.
+fn save_config(path: &std::path::Path, config: &AppConfig) -> Result<(), String> {
+    let parent = path.parent().ok_or("Unknown settings directory")?;
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+    serde_json::to_writer_pretty(&mut tmp, config).map_err(|e| e.to_string())?;
+    tmp.persist(path).map_err(|e| e.to_string())?;
     Ok(())
 }
 
-fn get_cli_binary() -> String {
-    CLI_BINARY.lock().unwrap().clone()
+fn is_legacy_client(binary: &str) -> bool {
+    let name = binary.trim().rsplit(['/', '\\']).next().unwrap_or_default().to_ascii_lowercase();
+    let stem = name.strip_suffix(".exe").unwrap_or(&name);
+    ["br", "beads_rust", "beads-rust"].into_iter().any(|base| {
+        stem.strip_prefix(base).is_some_and(|suffix| suffix.is_empty() || suffix.starts_with(['-', '_', '.', '@']))
+    })
 }
 
-// ============================================================================
-// CLI Client Detection (bd vs br)
-// ============================================================================
+fn is_executable(path: &std::path::Path) -> bool {
+    let Ok(meta) = path.metadata() else { return false };
+    if !meta.is_file() { return false; }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        return meta.permissions().mode() & 0o111 != 0;
+    }
+    #[cfg(not(unix))]
+    true
+}
 
-/// Detect the client type from the version string.
-/// - "bd version 0.49.6 (Homebrew)" → Bd
-/// - "br 0.1.13 (rustc 1.85.0-nightly)" → Br
-fn detect_cli_client(version_str: &str) -> CliClient {
-    let lower = version_str.to_lowercase();
-    if lower.starts_with("br ") || lower.contains("beads_rust") || lower.contains("beads-rust") {
-        CliClient::Br
-    } else if lower.starts_with("bd ") || lower.contains("bd version") {
-        CliClient::Bd
+fn find_bd(search: &str) -> Option<PathBuf> {
+    let exe = if cfg!(windows) { "bd.exe" } else { "bd" };
+    env::split_paths(search).filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(exe)).find(|file| is_executable(file))
+}
+
+/// Resolve once outside the project. Never let a project-local executable override the probe.
+fn validate_bd(binary: &str) -> Result<ActiveBd, String> {
+    let path = std::path::Path::new(binary);
+    let candidate = if path.is_absolute() && !is_legacy_client(binary) {
+        path.to_owned()
+    } else if binary == "bd" || binary.eq_ignore_ascii_case("bd.exe") {
+        find_bd(&get_extended_path()).ok_or("BD_UNAVAILABLE")?
     } else {
-        CliClient::Unknown
+        return Err("BD_UNAVAILABLE".into());
+    };
+    let resolved = candidate.canonicalize().map_err(|_| "BD_UNAVAILABLE")?;
+    let binary = resolved.to_str().ok_or("Invalid bd path")?;
+    if is_legacy_client(binary) || !is_executable(&resolved) {
+        return Err("BD_UNAVAILABLE".into());
+    }
+    let probe_dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let start = Instant::now();
+    let output = new_command(binary).arg("--version").current_dir(probe_dir.path())
+        .env_remove("BEADS_PATH").env_remove("BEADS_DIR").env_remove("BEADS_DB")
+        .env("PATH", get_extended_path()).output().map_err(|_| "BD_UNAVAILABLE")?;
+    log_info!("[perf:bd_version_probe] first_call_ms={}", start.elapsed().as_millis());
+    let version = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if !output.status.success() || !version.starts_with("bd ") {
+        return Err("BD_UNAVAILABLE".into());
+    }
+    let tuple = parse_bd_version(&version).ok_or("BD_UNAVAILABLE")?;
+    Ok(ActiveBd { binary: binary.to_owned(), version, tuple })
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum CliStatus {
+    ConfirmationRequired,
+    Ready,
+}
+
+fn initialize_profile(
+    active: &mut Option<ActiveBd>, path: &std::path::Path, confirm_bd: bool,
+    validate: impl FnOnce(&str) -> Result<ActiveBd, String>,
+) -> Result<CliStatus, String> {
+    let mut config = load_config(path)?;
+    let saved = config.cli_binary.trim();
+    let binary_path = std::path::Path::new(saved);
+    let legacy = is_legacy_client(saved) || (binary_path.is_absolute() && binary_path.canonicalize()
+        .is_ok_and(|resolved| is_legacy_client(&resolved.to_string_lossy())));
+    if legacy {
+        if !confirm_bd {
+            return Ok(CliStatus::ConfirmationRequired);
+        }
+        config.cli_binary = default_cli_binary();
+    }
+    let bd = validate(config.cli_binary.trim())?;
+    if legacy {
+        save_config(path, &config).map_err(|e| format!("BD_SAVE_FAILED: {e}"))?;
+    }
+    *active = Some(bd);
+    Ok(CliStatus::Ready)
+}
+
+#[tauri::command]
+async fn initialize_cli(confirm_bd: bool) -> Result<CliStatus, String> {
+    let mut active = ACTIVE_BD.lock().unwrap();
+    if active.is_some() {
+        return Ok(CliStatus::Ready);
+    }
+    let path = dirs::config_dir().ok_or("Unknown settings directory")?
+        .join("com.beads.manager").join("settings.json");
+    let status = initialize_profile(&mut active, &path, confirm_bd, validate_bd)?;
+    CLI_READY.store(status == CliStatus::Ready, Ordering::Release);
+    Ok(status)
+}
+
+/// Deny by default, including filesystem, cache, probe and watcher commands.
+fn ipc_allowed(command: &str) -> bool {
+    matches!(command, "initialize_cli" | "log_frontend")
+        || CLI_READY.load(Ordering::Acquire)
+}
+
+fn guard_project_ipc(handler: impl Fn(tauri::ipc::Invoke) -> bool) -> impl Fn(tauri::ipc::Invoke) -> bool {
+    move |invoke| {
+        if !ipc_allowed(invoke.message.command()) {
+            invoke.resolver.reject("BD_NOT_INITIALIZED");
+            return true;
+        }
+        handler(invoke)
     }
 }
 
+fn get_cli_binary() -> String {
+    ACTIVE_BD.lock().unwrap().as_ref().expect("bd initialized before project IPC").binary.clone()
+}
+
+fn bd_version_tuple() -> Option<BdVersion> {
+    ACTIVE_BD.lock().unwrap().as_ref().map(|bd| bd.tuple)
+}
+
 /// Parse a version string into (major, minor, patch).
-/// Works for both "bd version 0.49.6 (Homebrew)" and "br 0.1.13 (rustc ...)".
 fn parse_bd_version(version_str: &str) -> Option<(u32, u32, u32)> {
     // Look for a semver-like pattern: digits.digits.digits
     let re_like = version_str
@@ -1239,114 +1295,33 @@ fn parse_bd_version(version_str: &str) -> Option<(u32, u32, u32)> {
     }
 }
 
-/// Detect and cache the CLI client type and version. Runs `binary --version` once.
-fn get_cli_client_info() -> Option<(CliClient, u32, u32, u32)> {
-    let mut cached = CLI_CLIENT_INFO.lock().unwrap();
-    if let Some(info) = *cached {
-        return Some(info);
-    }
-
-    let binary = get_cli_binary();
-    // [perf] Measure the first --version spawn: it can be slow on cold FS caches and
-    // contributes to cold-open latency. Logged once per process.
-    let t_probe = std::time::Instant::now();
-    // Run from temp dir to avoid bd auto-migrating projects in cwd
-    let output = new_command(&binary)
-        .arg("--version")
-        .current_dir(std::env::temp_dir())
-        .env("PATH", get_extended_path())
-        .output()
-        .ok()?;
-    let probe_ms = t_probe.elapsed().as_millis();
-    // compare_exchange ensures exactly-once logging across threads without a Mutex.
-    if BD_VERSION_PROBE_LOGGED
-        .compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed)
-        .is_ok()
-    {
-        log::info!("[perf:bd_version_probe] first_call_ms={}", probe_ms);
-    }
-
-    if !output.status.success() {
-        log_warn!("[cli_detect] Failed to get version from {}", binary);
-        return None;
-    }
-
-    let version_str = String::from_utf8_lossy(&output.stdout);
-    let trimmed = version_str.trim();
-    let client = detect_cli_client(trimmed);
-    let tuple = parse_bd_version(trimmed);
-
-    if let Some((major, minor, patch)) = tuple {
-        let info = (client, major, minor, patch);
-        let client_name = match client {
-            CliClient::Bd => "bd",
-            CliClient::Br => "br",
-            CliClient::Unknown => "unknown",
-        };
-        log_info!("[cli_detect] Detected {} client v{}.{}.{}", client_name, major, minor, patch);
-        *cached = Some(info);
-        Some(info)
-    } else {
-        log_warn!("[cli_detect] Could not parse version from: {}", trimmed);
-        None
-    }
-}
-
-/// Returns true if the CLI supports the --no-daemon flag.
-/// - br: NEVER (no daemon concept)
-/// - bd < 0.50.0: YES
-/// - bd >= 0.50.0: NO (daemon removed)
-/// - unknown: NO (safe default)
+/// Daemon and JSONL support were removed in bd 0.50.
 fn supports_daemon_flag() -> bool {
-    match get_cli_client_info() {
-        Some((CliClient::Br, _, _, _)) => false, // br has no daemon
-        Some((CliClient::Bd, major, minor, _)) => major == 0 && minor < 50,
-        Some((CliClient::Unknown, _, _, _)) => false,
-        None => false,
-    }
+    matches!(bd_version_tuple(), Some((0, 0..=49, _)))
 }
 
-/// Returns true if the CLI uses issues.jsonl files.
-/// - br: ALWAYS (frozen on SQLite+JSONL architecture)
-/// - bd < 0.50.0: YES
-/// - bd >= 0.50.0: NO (Dolt only)
-/// - unknown: NO (safe default)
 fn uses_jsonl_files() -> bool {
-    match get_cli_client_info() {
-        Some((CliClient::Br, _, _, _)) => true, // br always uses JSONL
-        Some((CliClient::Bd, major, minor, _)) => major == 0 && minor < 50,
-        Some((CliClient::Unknown, _, _, _)) => false,
-        None => false,
-    }
+    matches!(bd_version_tuple(), Some((0, 0..=49, _)))
 }
 
-/// Returns true if `bd list --all` works correctly.
-/// The --all flag was buggy before bd 0.55.0 (returned incorrect results).
-/// - br: NO
-/// - bd >= 0.55.0: YES
-/// - bd < 0.55.0: NO (use 2 separate calls instead)
-/// - unknown: NO (safe default)
+/// Earlier versions return incorrect results for `bd list --all`.
 fn supports_list_all_flag() -> bool {
-    match get_cli_client_info() {
-        Some((CliClient::Bd, major, minor, _)) => major > 0 || minor >= 55,
-        Some((CliClient::Br, _, _, _)) => true, // br always supports --all
-        _ => false,
-    }
+    bd_version_tuple().is_some_and(|version| version >= (0, 55, 0))
 }
 
-/// Only request full collections on the verified bd show path, never for list or br.
-fn show_detail_flags(info: Option<(CliClient, u32, u32, u32)>) -> &'static [&'static str] {
+/// Only request full collections on the verified bd show path, never for list.
+fn show_detail_flags(info: Option<BdVersion>) -> &'static [&'static str] {
     match info {
-        Some((CliClient::Bd, major, minor, patch)) if (major, minor, patch) >= (1, 3, 4) =>
+        Some((major, minor, patch)) if (major, minor, patch) >= (1, 3, 4) =>
             &["--include-comments", "--include-dependents"],
         _ => &[],
     }
 }
 
 /// Verified on bd 1.3.4 and 1.4.0: export omits message even with --include-infra.
-fn system_list_flags(info: Option<(CliClient, u32, u32, u32)>) -> &'static [&'static str] {
+fn system_list_flags(info: Option<BdVersion>) -> &'static [&'static str] {
     match info {
-        Some((CliClient::Bd, major, minor, patch)) if (major, minor, patch) >= (1, 3, 4) =>
+        Some((major, minor, patch)) if (major, minor, patch) >= (1, 3, 4) =>
             &["--include-gates", "--include-infra"],
         _ => &[],
     }
@@ -1354,7 +1329,7 @@ fn system_list_flags(info: Option<(CliClient, u32, u32, u32)>) -> &'static [&'st
 
 fn all_issue_args() -> Vec<String> {
     let mut args = vec!["--all".to_string(), "--limit=0".to_string()];
-    args.extend(system_list_flags(get_cli_client_info()).iter().map(|s| s.to_string()));
+    args.extend(system_list_flags(bd_version_tuple()).iter().map(|s| s.to_string()));
     args
 }
 
@@ -1370,40 +1345,18 @@ fn merge_list_comments(issues: &mut [BdRawIssue], exported: Vec<BdRawIssue>) {
     }
 }
 
-/// Pure helper for unit-testing — takes client info directly.
-fn should_use_export(info: Option<(CliClient, u32, u32, u32)>) -> bool {
-    match info {
-        Some((CliClient::Bd, major, _, _)) => major >= 1 && system_list_flags(info).is_empty(),
-        Some((CliClient::Br, _, _, _)) => true,
-        _ => false,
-    }
+fn should_use_export(info: Option<BdVersion>) -> bool {
+    info.is_some_and(|(major, _, _)| major >= 1 && system_list_flags(info).is_empty())
 }
 
-/// Returns true if `bd delete --hard` is supported.
 /// The --hard flag was removed in bd 0.50.0.
-/// - br: NO
-/// - bd < 0.50.0: YES
-/// - bd >= 0.50.0: NO (only --force needed)
-/// - unknown: NO (safe default)
 fn supports_delete_hard_flag() -> bool {
-    match get_cli_client_info() {
-        Some((CliClient::Bd, major, minor, _)) => major == 0 && minor < 50,
-        _ => false,
-    }
+    matches!(bd_version_tuple(), Some((0, 0..=49, _)))
 }
 
-/// Returns true if the CLI uses the Dolt backend (inverse of uses_jsonl_files).
-/// - br: NEVER (frozen on SQLite+JSONL architecture)
-/// - bd >= 0.50.0: YES (Dolt only)
-/// - bd < 0.50.0: NO (SQLite+JSONL)
-/// - unknown: NO (safe default)
+/// CLI capability only. Project storage must be checked separately.
 fn uses_dolt_backend() -> bool {
-    match get_cli_client_info() {
-        Some((CliClient::Br, _, _, _)) => false, // br never uses Dolt
-        Some((CliClient::Bd, major, minor, _)) => major > 0 || minor >= 50,
-        Some((CliClient::Unknown, _, _, _)) => false,
-        None => false,
-    }
+    bd_version_tuple().is_some_and(|version| version >= (0, 50, 0))
 }
 
 /// A server-managed database need not have a local `.dolt` directory.
@@ -1421,27 +1374,9 @@ fn has_dolt_metadata(dir: &std::path::Path) -> bool {
 
 /// Check project storage separately from the CLI version and supported flags.
 fn project_uses_dolt(beads_dir: &std::path::Path) -> bool {
-    match get_cli_client_info() {
-        Some((CliClient::Br, _, _, _)) => false,
-        Some((CliClient::Bd, major, minor, _)) if major == 0 && minor < 50 => false,
-        _ => {
-            // Check .beads/.dolt (legacy) or .beads/dolt/<name>/.dolt (bd 0.52+)
-            if beads_dir.join(".dolt").is_dir() {
-                return true;
-            }
-            // Check .beads/embeddeddolt/ (newer bd versions)
-            if beads_dir.join("embeddeddolt").is_dir() {
-                return true;
-            }
-            has_dolt_metadata(beads_dir)
-        }
-    }
-}
-
-/// Reset the cached client info (called when CLI binary path changes).
-fn reset_bd_version_cache() {
-    let mut cached = CLI_CLIENT_INFO.lock().unwrap();
-    *cached = None;
+    beads_dir.join(".dolt").is_dir()
+        || beads_dir.join("embeddeddolt").is_dir()
+        || has_dolt_metadata(beads_dir)
 }
 
 /// Ensure `.beads/` directory has 0700 permissions (Unix-only).
@@ -1531,6 +1466,12 @@ fn execute_bd(command: &str, args: &[String], cwd: Option<&str>) -> Result<Strin
                 .unwrap_or_else(|_| ".".to_string())
         });
 
+    // Search, catalog reads and retries can run outside the migration dialog's lifecycle.
+    // Do not let a normal bd command implicitly convert a legacy project.
+    let beads_dir = poll_beads_dir(&working_dir)?;
+    if uses_dolt_backend() && !project_uses_dolt(&beads_dir) {
+        return Err("Cannot confirm Dolt storage; check migration before opening the project".into());
+    }
     ensure_beads_permissions(&PathBuf::from(&working_dir).join(".beads"));
 
     // Split command by spaces to handle subcommands like "comments add"
@@ -1606,189 +1547,16 @@ fn execute_bd(command: &str, args: &[String], cwd: Option<&str>) -> Result<Strin
     Ok(stdout)
 }
 
-/// Auto-run refs migration v3 (filesystem-only attachments) if needed.
-/// Called synchronously before br sync to prevent UNIQUE constraint errors.
-fn ensure_refs_migrated_v3(beads_dir: &std::path::Path, working_dir: &str) {
-    if beads_dir.join(".migrated-attachments").exists() {
-        return;
-    }
-    let jsonl_path = beads_dir.join("issues.jsonl");
-    if !jsonl_path.exists() {
-        let _ = std::fs::write(beads_dir.join(".migrated-attachments"), "");
-        return;
-    }
-
-    let content = match std::fs::read_to_string(&jsonl_path) {
-        Ok(c) => c,
-        Err(_) => return,
-    };
-
-    // Quick scan: does any line have non-real external refs?
-    let mut needs_migration = false;
-    for line in content.lines() {
-        if line.trim().is_empty() { continue; }
-        let v: serde_json::Value = match serde_json::from_str(line) {
-            Ok(v) => v,
-            Err(_) => continue,
-        };
-        let ext_ref = v.get("external_ref").and_then(|r| r.as_str()).unwrap_or("");
-        // Non-real ref (att:, paths, cleared: sentinels, etc.)
-        if ext_ref.is_empty() { continue; }
-        for r in ext_ref.split(|c: char| c == '\n' || c == '|') {
-            let trimmed = r.trim();
-            if !trimmed.is_empty() && !is_real_external_ref(trimmed) {
-                needs_migration = true;
-                break;
-            }
-        }
-        if needs_migration { break; }
-    }
-
-    // Also check if attachment folders need renaming
-    let attachments_dir_check = beads_dir.join("attachments");
-    let mut needs_folder_work = false;
-    if attachments_dir_check.exists() {
-        if let Ok(entries) = std::fs::read_dir(&attachments_dir_check) {
-            for entry in entries.flatten() {
-                if !entry.path().is_dir() { continue; }
-                let name = entry.file_name().to_string_lossy().to_string();
-                if issue_short_id(&name) != name {
-                    needs_folder_work = true;
-                    break;
-                }
-            }
-        }
-    }
-
-    if !needs_migration && !needs_folder_work {
-        let _ = std::fs::write(beads_dir.join(".migrated-attachments"), "");
-        return;
-    }
-
-    log_info!("[sync] Auto-migrating v3 (refs={}, folders={}) for: {}", needs_migration, needs_folder_work, working_dir);
-
-    // Backup
-    let backup_path = beads_dir.join("issues.jsonl.bak-refs-v3-migration");
-    if std::fs::copy(&jsonl_path, &backup_path).is_err() {
-        log_error!("[sync] Failed to backup JSONL for v3 migration, skipping");
-        return;
-    }
-
-    // Migrate: strip non-real refs, deduplicate
-    let mut refs_updated: u32 = 0;
-    let mut output_lines: Vec<String> = Vec::new();
-    let mut seen_refs: std::collections::HashSet<String> = std::collections::HashSet::new();
-
-    for line in content.lines() {
-        if line.trim().is_empty() {
-            output_lines.push(line.to_string());
-            continue;
-        }
-        let mut v: serde_json::Value = match serde_json::from_str(line) {
-            Ok(v) => v,
-            Err(_) => { output_lines.push(line.to_string()); continue; }
-        };
-
-        let issue_id = v.get("id").and_then(|i| i.as_str()).unwrap_or("").to_string();
-
-        let ext_ref = v.get("external_ref").and_then(|r| r.as_str()).unwrap_or("").to_string();
-
-        // Parse existing refs, keep only real external ones
-        let real_refs: Vec<String> = if ext_ref.is_empty() {
-            vec![]
-        } else {
-            ext_ref.split(|c: char| c == '\n' || c == '|')
-                .map(|r| r.trim())
-                .filter(|r| is_real_external_ref(r))
-                .map(String::from)
-                .collect()
-        };
-
-        let mut new_ref = if real_refs.is_empty() {
-            String::new()
-        } else {
-            real_refs.join("|")
-        };
-
-        // Deduplicate: if another issue already has this exact ref, clear it
-        if !new_ref.is_empty() && seen_refs.contains(&new_ref) {
-            log_info!("[sync] Duplicate external_ref '{}' for issue {}, clearing", new_ref, issue_id);
-            new_ref = String::new();
-        }
-        if !new_ref.is_empty() {
-            seen_refs.insert(new_ref.clone());
-        }
-
-        if new_ref != ext_ref {
-            v["external_ref"] = serde_json::Value::String(new_ref);
-            refs_updated += 1;
-            output_lines.push(serde_json::to_string(&v).unwrap_or_else(|_| line.to_string()));
-            continue;
-        }
-
-        // Track existing refs that weren't modified too
-        if let Some(ext_ref) = v.get("external_ref").and_then(|r| r.as_str()) {
-            seen_refs.insert(ext_ref.to_string());
-        }
-
-        output_lines.push(line.to_string());
-    }
-
-    if refs_updated > 0 {
-        let new_content = output_lines.join("\n");
-        if std::fs::write(&jsonl_path, &new_content).is_err() {
-            log_error!("[sync] Failed to write migrated JSONL");
-            return;
-        }
-        log_info!("[sync] Refs v3 migration: {} ref(s) cleaned", refs_updated);
-    }
-
-    // Rename attachment folders: {full-id}/ → {short-id}/
-    let attachments_dir = beads_dir.join("attachments");
-    if attachments_dir.exists() {
-        let mut renamed = 0u32;
-        if let Ok(entries) = std::fs::read_dir(&attachments_dir) {
-            let dirs: Vec<_> = entries.flatten()
-                .filter(|e| e.path().is_dir())
-                .collect();
-            for entry in dirs {
-                let folder_name = entry.file_name().to_string_lossy().to_string();
-                let short = issue_short_id(&folder_name);
-                if short != folder_name {
-                    let target = attachments_dir.join(short);
-                    if target.exists() {
-                        log_warn!("[sync] Cannot rename '{}' → '{}': target already exists", folder_name, short);
-                        continue;
-                    }
-                    if std::fs::rename(entry.path(), &target).is_ok() {
-                        renamed += 1;
-                    } else {
-                        log_warn!("[sync] Failed to rename '{}' → '{}'", folder_name, short);
-                    }
-                }
-            }
-        }
-        if renamed > 0 {
-            log_info!("[sync] Renamed {} attachment folder(s) to short IDs", renamed);
-        }
-    }
-
-    let _ = std::fs::write(beads_dir.join(".migrated-attachments"), "");
-    // Signal for the frontend to show a notification
-    let _ = std::fs::write(beads_dir.join(".migrated-attachments-notify"), "");
-    log_info!("[sync] Migration v3 complete (refs cleaned + folders renamed)");
-}
-
 /// bd resolves redirected reads; local files do not establish the target storage type.
 fn has_redirect(dir: &std::path::Path) -> bool {
     dir.join("redirect").is_file()
 }
 
 /// bd removed JSONL sync in 0.56; the current `sync` command replicates with a remote.
-fn supports_legacy_sync(info: Option<(CliClient, u32, u32, u32)>) -> Result<bool, &'static str> {
+fn supports_legacy_sync(info: Option<BdVersion>) -> Result<bool, &'static str> {
     match info {
-        Some((CliClient::Br, ..) | (CliClient::Bd, 0, 0..=55, _)) => Ok(true),
-        Some((CliClient::Bd, ..)) => Ok(false),
+        Some((0, 0..=55, _)) => Ok(true),
+        Some(_) => Ok(false),
         _ => Err("SYNC_CLI_UNKNOWN"),
     }
 }
@@ -1805,7 +1573,7 @@ fn sync_bd_database(cwd: Option<&str>) {
         });
 
     let beads_dir = std::path::Path::new(&working_dir).join(".beads");
-    if has_redirect(&beads_dir) || project_uses_dolt(&beads_dir) || supports_legacy_sync(get_cli_client_info()) != Ok(true) {
+    if has_redirect(&beads_dir) || project_uses_dolt(&beads_dir) || uses_dolt_backend() || supports_legacy_sync(bd_version_tuple()) != Ok(true) {
         log_debug!("[sync] Skipping legacy sync for {}", working_dir);
         return;
     }
@@ -1822,9 +1590,6 @@ fn sync_bd_database(cwd: Option<&str>) {
     }
 
     log_info!("[sync] Starting bidirectional sync for: {}", working_dir);
-
-    // Auto-migrate refs v3 before sync if needed (prevents UNIQUE constraint errors)
-    ensure_refs_migrated_v3(&beads_dir, &working_dir);
 
     // Run bd sync (bidirectional - exports local changes AND imports remote changes)
     let binary = get_cli_binary();
@@ -1880,7 +1645,7 @@ async fn bd_sync(cwd: Option<String>) -> Result<SyncOutcome, String> {
     if !beads_dir.is_dir() {
         return Err(format!("Unknown Beads project path: {working_dir}"));
     }
-    if project_uses_dolt(&beads_dir) || !supports_legacy_sync(get_cli_client_info())? {
+    if project_uses_dolt(&beads_dir) || uses_dolt_backend() || !supports_legacy_sync(bd_version_tuple())? {
         log_info!("[bd_sync] Skipping legacy sync for {}", working_dir);
         return Ok(SyncOutcome::Skipped);
     }
@@ -1964,6 +1729,10 @@ async fn bd_repair_database(cwd: Option<String>) -> Result<RepairResult, String>
             log_error!("[bd_repair] Dolt repair failed: {}", stderr.trim());
             Err(format!("Repair failed: {}", stderr.trim()))
         };
+    }
+
+    if uses_dolt_backend() || has_redirect(&beads_dir) {
+        return Err("Cannot repair unconfirmed legacy storage with this bd CLI".into());
     }
 
     // SQLite backend: original repair logic
@@ -2147,7 +1916,7 @@ fn migrate_legacy(root: &std::path::Path, binary: &str, apply: bool) -> Result<(
 async fn bd_check_needs_migration(cwd: Option<String>) -> Result<MigrationStatus, String> {
     let root = migration_path(cwd)?;
     let dir = root.join(".beads");
-    if !matches!(get_cli_client_info(), Some((CliClient::Bd, major, minor, _)) if major > 0 || minor >= 50)
+    if !uses_dolt_backend()
         || has_redirect(&dir) || project_uses_dolt(&dir) {
         return Ok(MigrationStatus { needs_migration: false, reason: "No conversion needed".into() });
     }
@@ -2158,7 +1927,7 @@ async fn bd_check_needs_migration(cwd: Option<String>) -> Result<MigrationStatus
 #[tauri::command]
 async fn bd_migrate_to_dolt(cwd: Option<String>) -> Result<MigrateResult, String> {
     let root = migration_path(cwd)?;
-    if !matches!(get_cli_client_info(), Some((CliClient::Bd, major, minor, _)) if major > 0 || minor >= 50) {
+    if !uses_dolt_backend() {
         return Err("Cannot confirm bd migration support".into());
     }
     migrate_legacy(&root, &get_cli_binary(), true)?;
@@ -2305,9 +2074,9 @@ fn write_poll_cache(project_hash: &str, cache: &PollCacheFile) {
 }
 
 /// Keep legacy clients' arguments unchanged; the verified bd versions default to 100 rows.
-fn ready_args(info: Option<(CliClient, u32, u32, u32)>) -> Vec<String> {
+fn ready_args(info: Option<BdVersion>) -> Vec<String> {
     match info {
-        Some((CliClient::Bd, major, minor, patch)) if (major, minor, patch) >= (1, 3, 4) =>
+        Some((major, minor, patch)) if (major, minor, patch) >= (1, 3, 4) =>
             vec!["--limit=0".into()],
         _ => vec![],
     }
@@ -2315,7 +2084,7 @@ fn ready_args(info: Option<(CliClient, u32, u32, u32)>) -> Vec<String> {
 
 /// A partial parse would silently change the set of ready IDs.
 fn read_ready(cwd: Option<&str>) -> Result<Vec<BdRawIssue>, String> {
-    let output = execute_bd("ready", &ready_args(get_cli_client_info()), cwd)?;
+    let output = execute_bd("ready", &ready_args(bd_version_tuple()), cwd)?;
     serde_json::from_str(&output).map_err(|e| format!("bd ready: {e}"))
 }
 
@@ -2417,7 +2186,7 @@ async fn bd_poll_data(cwd: Option<String>) -> Result<PollData, String> {
 
         (open, closed)
     } else {
-        // --- Fallback path (old bd / br / no --all flag) ---
+        // --- Fallback path (old bd / no --all flag) ---
         // Two spawns for list (open + closed), one for ready.
         let t_spawn = std::time::Instant::now();
         let open_output   = execute_bd("list", &["--limit=0".to_string()], cwd_ref)?;
@@ -2776,8 +2545,8 @@ async fn bd_list(options: ListOptions) -> Result<Vec<Issue>, String> {
         args.push(format!("--assignee={}", assignee));
     }
 
-    // Keep the full-field JSONL path for older bd 1.x and br.
-    let client = get_cli_client_info();
+    // Keep the full-field JSONL path for older bd 1.x.
+    let client = bd_version_tuple();
     if should_use_export(client) {
         log_info!("[bd_list] using bd export for full fields");
         let output = execute_bd("export", &[], options.cwd.as_deref())?;
@@ -2790,7 +2559,7 @@ async fn bd_list(options: ListOptions) -> Result<Vec<Issue>, String> {
     // Always disable limit to get all issues (bd defaults to 50)
     args.push("--limit=0".to_string());
     args.extend(system_list_flags(client).iter().map(|s| s.to_string()));
-    let list_comments = matches!(client, Some((CliClient::Bd, major, minor, _)) if (major, minor) >= (1, 4));
+    let list_comments = matches!(client, Some((major, minor, _)) if (major, minor) >= (1, 4));
     if list_comments {
         args.push("--include-comments".to_string());
     }
@@ -2926,7 +2695,7 @@ async fn bd_show(id: String, options: CwdOptions) -> Result<Option<Issue>, Strin
     sync_bd_database(options.cwd.as_deref());
 
     let mut args = vec![id.clone()];
-    args.extend(show_detail_flags(get_cli_client_info()).iter().map(|s| s.to_string()));
+    args.extend(show_detail_flags(bd_version_tuple()).iter().map(|s| s.to_string()));
     let output = match execute_bd("show", &args, options.cwd.as_deref()) {
         Ok(output) => output,
         Err(e) => {
@@ -3050,13 +2819,13 @@ fn confirm_update(
 }
 
 /// bd 1.4 rejects empty --notes; never force replacement of existing notes.
-fn notes_update_args(notes: &str, client: Option<(CliClient, u32, u32, u32)>) -> Result<Vec<String>, String> {
+fn notes_update_args(notes: &str, client: Option<BdVersion>) -> Result<Vec<String>, String> {
     if notes.is_empty() {
         match client {
-            Some((CliClient::Bd, major, minor, _)) if (major, minor) >= (1, 4) => {
+            Some((major, minor, _)) if (major, minor) >= (1, 4) => {
                 return Ok(vec!["--clear-notes".into()]);
             }
-            None | Some((CliClient::Unknown, ..)) => {
+            None => {
                 return Err("Cannot clear notes: unknown CLI version".into());
             }
             _ => {}
@@ -3118,7 +2887,7 @@ async fn bd_update(id: String, updates: UpdatePayload) -> Result<Option<Issue>, 
         args.push(acc.clone());
     }
     if let Some(ref notes) = updates.working_notes {
-        args.extend(notes_update_args(notes, get_cli_client_info())?);
+        args.extend(notes_update_args(notes, bd_version_tuple())?);
     }
     if let Some(ref metadata) = updates.metadata {
         args.push("--metadata".to_string());
@@ -3148,13 +2917,7 @@ async fn bd_update(id: String, updates: UpdatePayload) -> Result<Option<Issue>, 
 async fn bd_close(id: String, options: CwdOptions) -> Result<serde_json::Value, String> {
     log_info!("[bd_close] Closing issue: {} with cwd: {:?}", id, options.cwd);
 
-    let mut args = vec![id.clone()];
-    // br supports --suggest-next for showing newly unblocked issues
-    if matches!(get_cli_client_info(), Some((CliClient::Br, _, _, _))) {
-        args.push("--suggest-next".to_string());
-    }
-
-    let output = execute_bd("close", &args, options.cwd.as_deref())?;
+    let output = execute_bd("close", std::slice::from_ref(&id), options.cwd.as_deref())?;
 
     log_info!("[bd_close] Raw output: {}", output.chars().take(500).collect::<String>());
 
@@ -3164,47 +2927,7 @@ async fn bd_close(id: String, options: CwdOptions) -> Result<serde_json::Value, 
             format!("Failed to parse close result: {}", e)
         })?;
 
-    log_info!("[bd_close] Issue {} closed successfully", id);
     Ok(result)
-}
-
-#[tauri::command]
-async fn bd_search(query: String, options: CwdOptions) -> Result<Vec<Issue>, String> {
-    log_info!("[bd_search] Searching for: {} with cwd: {:?}", query, options.cwd);
-
-    let args = vec![query];
-    let output = execute_bd("search", &args, options.cwd.as_deref())?;
-
-    log_info!("[bd_search] Raw output: {}", output.chars().take(500).collect::<String>());
-
-    let trimmed = output.trim();
-    if trimmed.is_empty() || trimmed == "[]" {
-        return Ok(vec![]);
-    }
-
-    let raw: Vec<BdRawIssue> = serde_json::from_str(trimmed)
-        .map_err(|e| {
-            log_error!("[bd_search] Failed to parse JSON: {}", e);
-            format!("Failed to parse search results: {}", e)
-        })?;
-
-    Ok(raw.into_iter().map(transform_issue).collect())
-}
-
-#[tauri::command]
-async fn bd_label_add(id: String, label: String, options: CwdOptions) -> Result<(), String> {
-    log_info!("[bd_label_add] Adding label '{}' to issue {}", label, id);
-    let args = vec![id, label];
-    execute_bd("label add", &args, options.cwd.as_deref())?;
-    Ok(())
-}
-
-#[tauri::command]
-async fn bd_label_remove(id: String, label: String, options: CwdOptions) -> Result<(), String> {
-    log_info!("[bd_label_remove] Removing label '{}' from issue {}", label, id);
-    let args = vec![id, label];
-    execute_bd("label remove", &args, options.cwd.as_deref())?;
-    Ok(())
 }
 
 #[tauri::command]
@@ -3234,7 +2957,10 @@ async fn bd_delete(id: String, options: CwdOptions) -> Result<serde_json::Value,
 
     if let Some(path) = abs_project_path {
         if let Ok(abs_path) = path.canonicalize() {
-            let att_dir = abs_path.join(".beads").join("attachments").join(issue_short_id(&id));
+            let Ok(att_dir) = resolve_attachment_dir(&abs_path.join(".beads/attachments"), &id) else {
+                log_warn!("[bd_delete] Ambiguous attachment path for {id}; leaving files intact");
+                return Ok(serde_json::json!({ "success": true, "id": id }));
+            };
             if att_dir.exists() && att_dir.is_dir() {
                 if let Err(e) = fs::remove_dir_all(&att_dir) {
                     log::warn!("[bd_delete] Failed to remove attachments folder: {}", e);
@@ -3295,7 +3021,7 @@ async fn bd_dep_remove_relation(id1: String, id2: String, options: CwdOptions) -
 
 #[tauri::command]
 async fn bd_available_relation_types() -> Vec<serde_json::Value> {
-    let common: Vec<(&str, &str)> = vec![
+    let types = vec![
         ("relates-to", "Relates To"),
         ("related", "Related"),
         ("discovered-from", "Discovered From"),
@@ -3303,21 +3029,10 @@ async fn bd_available_relation_types() -> Vec<serde_json::Value> {
         ("supersedes", "Supersedes"),
         ("caused-by", "Caused By"),
         ("replies-to", "Replies To"),
-    ];
-    let bd_only: Vec<(&str, &str)> = vec![
         ("tracks", "Tracks"),
         ("until", "Until"),
         ("validates", "Validates"),
     ];
-
-    let types = match get_cli_client_info() {
-        Some((CliClient::Br, _, _, _)) => common,
-        _ => {
-            let mut all = common;
-            all.extend(bd_only);
-            all
-        }
-    };
 
     types.into_iter().map(|(v, l)| serde_json::json!({ "value": v, "label": l })).collect()
 }
@@ -3616,27 +3331,10 @@ async fn check_for_updates_demo() -> Result<UpdateInfo, String> {
 
 #[tauri::command]
 async fn check_bd_cli_update() -> Result<BdCliUpdateInfo, String> {
-    // Get current bd version
-    let version_str = get_bd_version().await;
-    if version_str.contains("not found") {
-        return Err("bd CLI not found".to_string());
-    }
-
-    // Parse semver from version string
-    let current_tuple = parse_bd_version(&version_str)
-        .ok_or_else(|| format!("Could not parse version from: {}", version_str))?;
-    let current_version = format!("{}.{}.{}", current_tuple.0, current_tuple.1, current_tuple.2);
-
-    // Determine the correct GitHub repo based on client type (bd vs br)
-    let client_type = detect_cli_client(&version_str);
-    let api_url = match client_type {
-        CliClient::Br => "https://api.github.com/repos/Dicklesworthstone/beads_rust/releases/latest",
-        _ => "https://api.github.com/repos/steveyegge/beads/releases/latest",
-    };
-    let releases_url = match client_type {
-        CliClient::Br => "https://github.com/Dicklesworthstone/beads_rust/releases",
-        _ => "https://github.com/steveyegge/beads/releases",
-    };
+    let (major, minor, patch) = bd_version_tuple().ok_or("BD_UNAVAILABLE")?;
+    let current_version = format!("{major}.{minor}.{patch}");
+    let api_url = "https://api.github.com/repos/steveyegge/beads/releases/latest";
+    let releases_url = "https://github.com/steveyegge/beads/releases";
 
     let client = github_client()?;
 
@@ -3922,29 +3620,13 @@ async fn log_frontend(level: String, message: String) {
 }
 
 #[tauri::command]
-async fn get_bd_version() -> String {
-    let binary = get_cli_binary();
-    match new_command(&binary)
-        .arg("--version")
-        .env("PATH", get_extended_path())
-        .output()
-    {
-        Ok(output) if output.status.success() => {
-            let version = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if binary != "bd" {
-                format!("{} ({})", version, binary)
-            } else {
-                version
-            }
-        }
-        _ => format!("{} not found", binary),
-    }
+async fn get_bd_version() -> Result<String, String> {
+    ACTIVE_BD.lock().unwrap().as_ref().map(|bd| bd.version.clone()).ok_or("BD_UNAVAILABLE".into())
 }
 
 #[derive(Debug, Serialize)]
 struct CompatibilityInfo {
     version: String,
-    /// "bd", "br", or "unknown"
     #[serde(rename = "clientType")]
     client_type: String,
     #[serde(rename = "versionTuple")]
@@ -3961,115 +3643,23 @@ struct CompatibilityInfo {
 }
 
 #[tauri::command]
-async fn check_bd_compatibility() -> CompatibilityInfo {
-    let version_string = get_bd_version().await;
-    let info = get_cli_client_info();
-
+async fn check_bd_compatibility() -> Result<CompatibilityInfo, String> {
+    let version = get_bd_version().await?;
+    let tuple = bd_version_tuple();
     let mut warnings = Vec::new();
-
-    let (client, tuple) = match info {
-        Some((client, major, minor, patch)) => (client, Some((major, minor, patch))),
-        None => {
-            warnings.push(format!("Could not detect CLI client from: {}", version_string));
-            (CliClient::Unknown, None)
-        }
-    };
-
-    let client_type_str = match client {
-        CliClient::Bd => "bd",
-        CliClient::Br => "br",
-        CliClient::Unknown => "unknown",
-    };
-
-    if client == CliClient::Br {
-        warnings.push("br (beads_rust) detected: frozen on classic SQLite+JSONL architecture, no daemon support".to_string());
+    if matches!(tuple, Some((0, 50.., _))) {
+        warnings.push("bd >= 0.50.0 detected: daemon and JSONL systems have been removed".to_string());
     }
-
-    if let Some((major, minor, _)) = tuple {
-        if client == CliClient::Bd && major == 0 && minor >= 50 {
-            warnings.push("bd >= 0.50.0 detected: daemon and JSONL systems have been removed".to_string());
-        }
-    }
-
-    CompatibilityInfo {
-        version: version_string,
-        client_type: client_type_str.to_string(),
+    Ok(CompatibilityInfo {
+        version,
+        client_type: "bd".into(),
         version_tuple: tuple.map(|(a, b, c)| vec![a, b, c]),
         supports_daemon_flag: supports_daemon_flag(),
         uses_jsonl_files: uses_jsonl_files(),
         uses_dolt_backend: uses_dolt_backend(),
         supports_list_all_flag: supports_list_all_flag(),
         warnings,
-    }
-}
-
-// ============================================================================
-// CLI Binary Configuration Commands
-// ============================================================================
-
-#[tauri::command]
-async fn get_cli_binary_path() -> String {
-    get_cli_binary()
-}
-
-#[tauri::command]
-async fn set_cli_binary_path(path: String) -> Result<String, String> {
-    let binary = if path.trim().is_empty() { "bd".to_string() } else { path.trim().to_string() };
-
-    // Validate the binary first
-    let version = validate_cli_binary_internal(&binary)?;
-
-    // Update global state and reset version cache (new binary may be different version)
-    *CLI_BINARY.lock().unwrap() = binary.clone();
-    reset_bd_version_cache();
-
-    // Persist to config file
-    let mut config = load_config();
-    config.cli_binary = binary.clone();
-    save_config(&config)?;
-
-    log_info!("[config] CLI binary set to: {} ({})", binary, version);
-    Ok(version)
-}
-
-#[tauri::command]
-async fn validate_cli_binary(path: String) -> Result<String, String> {
-    let binary = if path.trim().is_empty() { "bd".to_string() } else { path.trim().to_string() };
-    validate_cli_binary_internal(&binary)
-}
-
-fn validate_cli_binary_internal(binary: &str) -> Result<String, String> {
-    // Security: reject shell metacharacters — Command::new() doesn't use a shell,
-    // but defense-in-depth prevents any future misuse
-    let forbidden = [';', '|', '&', '$', '`', '>', '<', '(', ')', '{', '}', '!', '\n', '\r'];
-    if binary.chars().any(|c| forbidden.contains(&c)) {
-        return Err("Invalid binary path: contains shell metacharacters".to_string());
-    }
-    if binary.contains("..") {
-        return Err("Invalid binary path: directory traversal not allowed".to_string());
-    }
-
-    match new_command(binary)
-        .arg("--version")
-        .env("PATH", get_extended_path())
-        .output()
-    {
-        Ok(output) if output.status.success() => {
-            let version = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if version.is_empty() {
-                Err(format!("'{}' returned empty version output", binary))
-            } else {
-                Ok(version)
-            }
-        }
-        Ok(output) => {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            Err(format!("'{}' failed: {}", binary, if stderr.is_empty() { "unknown error".to_string() } else { stderr }))
-        }
-        Err(e) => {
-            Err(format!("'{}' not found or not executable: {}", binary, e))
-        }
-    }
+    })
 }
 
 #[tauri::command]
@@ -4213,7 +3803,7 @@ fn base64_encode(data: &[u8]) -> String {
     result
 }
 
-/// Sanitize a filename for safe storage and br JSONL compatibility.
+/// Sanitize a filename for safe storage and JSONL compatibility.
 /// Converts to kebab-case, strips diacritics, removes unsafe chars.
 /// Example: "Screenshot 2026-02-24 à 10.30.png" → "screenshot-2026-02-24-a-10-30.png"
 fn sanitize_filename(filename: &str) -> String {
@@ -4298,10 +3888,23 @@ fn issue_short_id(full_id: &str) -> &str {
     }
 }
 
-/// Resolve the attachment directory for an issue.
-/// Always uses short ID: .beads/attachments/{short_id}/
-fn resolve_attachment_dir(attachments_dir: &std::path::Path, issue_id: &str) -> PathBuf {
-    attachments_dir.join(issue_short_id(issue_id))
+/// Until the user confirms migration, reads and writes must use the same legacy folder.
+fn resolve_attachment_dir(root: &std::path::Path, id: &str) -> Result<PathBuf, String> {
+    let short = issue_short_id(id);
+    for component in [id, short] {
+        if component.is_empty() || std::path::Path::new(component).file_name() != Some(component.as_ref()) {
+            return Err("Invalid attachment issue ID".into());
+        }
+    }
+    let legacy = root.join(id);
+    let target = root.join(short);
+    if legacy != target && legacy.try_exists().map_err(|e| e.to_string())? {
+        if target.try_exists().map_err(|e| e.to_string())? {
+            return Err(format!("Conflicting attachment folders: {id} and {short}"));
+        }
+        return Ok(legacy);
+    }
+    Ok(target)
 }
 
 /// Classify a filename as "image", "markdown", or "other"
@@ -4363,7 +3966,7 @@ fn is_real_external_ref(r: &str) -> bool {
 struct RefsMigrationStatus {
     needs_migration: bool,
     ref_count: u32,
-    just_migrated: bool,
+    folder_count: usize,
 }
 
 #[derive(serde::Serialize)]
@@ -4373,111 +3976,107 @@ struct MigrateRefsResult {
     refs_updated: u32,
 }
 
-/// Check if a project needs attachment refs migration v3.
-/// v3 strips all attachment refs (att:, local paths) from external_ref,
-/// keeping only real external refs (Redmine, GitHub, URLs).
-/// Returns quickly if the .migrated-attachments marker file exists.
-#[tauri::command]
-async fn check_refs_migration(cwd: Option<String>) -> Result<RefsMigrationStatus, String> {
-    let working_dir = cwd
-        .or_else(|| env::var("BEADS_PATH").ok())
-        .unwrap_or_else(|| {
-            env::current_dir()
-                .map(|p| p.to_string_lossy().to_string())
-                .unwrap_or_else(|_| ".".to_string())
-        });
-
-    let beads_dir = PathBuf::from(&working_dir).join(".beads");
-    if !beads_dir.exists() || has_redirect(&beads_dir) {
-        return Ok(RefsMigrationStatus { needs_migration: false, ref_count: 0, just_migrated: false });
-    }
-
-    // Already migrated to v3?
-    if beads_dir.join(".migrated-attachments").exists() {
-        // Check if auto-migration just ran (notify signal)
-        let notify_path = beads_dir.join(".migrated-attachments-notify");
-        let just_migrated = notify_path.exists();
-        if just_migrated {
-            let _ = std::fs::remove_file(&notify_path);
-        }
-        return Ok(RefsMigrationStatus { needs_migration: false, ref_count: 0, just_migrated });
-    }
-
-    let jsonl_path = beads_dir.join("issues.jsonl");
-    if !jsonl_path.exists() {
-        let _ = std::fs::write(beads_dir.join(".migrated-attachments"), "");
-        return Ok(RefsMigrationStatus { needs_migration: false, ref_count: 0, just_migrated: false });
-    }
-
-    // Scan JSONL for refs that need cleanup (non-real external refs)
-    let content = std::fs::read_to_string(&jsonl_path)
-        .map_err(|e| format!("Failed to read issues.jsonl: {}", e))?;
-
-    let mut ref_count: u32 = 0;
-
-    for line in content.lines() {
-        if line.trim().is_empty() { continue; }
-        let v: serde_json::Value = match serde_json::from_str(line) {
-            Ok(v) => v,
-            Err(_) => continue,
-        };
-        if let Some(ext_ref) = v.get("external_ref").and_then(|r| r.as_str()) {
-            if ext_ref.is_empty() { continue; }
-            let refs: Vec<&str> = ext_ref.split(|c: char| c == '\n' || c == '|').collect();
-            for r in &refs {
-                let trimmed = r.trim();
-                if !trimmed.is_empty() && !is_real_external_ref(trimmed) {
-                    ref_count += 1;
-                    break; // One bad ref per issue is enough to flag it
-                }
-            }
-        }
-    }
-
-    // Also check if attachment folders need renaming (full-id → short-id)
-    let mut folder_work_count: u32 = 0;
-    let attachments_dir = beads_dir.join("attachments");
-    if attachments_dir.exists() {
-        if let Ok(entries) = std::fs::read_dir(&attachments_dir) {
-            for entry in entries.flatten() {
-                if !entry.path().is_dir() { continue; }
-                let name = entry.file_name().to_string_lossy().to_string();
-                if issue_short_id(&name) != name {
-                    folder_work_count += 1;
-                }
-            }
-        }
-    }
-
-    let total = ref_count + folder_work_count;
-    if total == 0 {
-        let _ = std::fs::write(beads_dir.join(".migrated-attachments"), "");
-        return Ok(RefsMigrationStatus { needs_migration: false, ref_count: 0, just_migrated: false });
-    }
-
-    log_info!("[refs_migration_v3] Project needs migration: {} ref(s) to clean, {} folder(s) to update", ref_count, folder_work_count);
-    Ok(RefsMigrationStatus { needs_migration: true, ref_count: total, just_migrated: false })
+/// Compute the same changes for the preview and the explicitly confirmed operation.
+#[derive(Default)]
+struct RefsMigration {
+    refs_updated: u32,
+    jsonl: String,
+    folders: Vec<(PathBuf, PathBuf)>,
 }
 
-/// Perform the attachment refs migration v3 (filesystem-only).
-/// Delegates to ensure_refs_migrated_v3 which handles backup, cleanup, dedup, and marker.
-/// The br sync is NOT called here — it will happen naturally after via sync_bd_database.
+fn plan_refs_migration(dir: &std::path::Path) -> std::io::Result<RefsMigration> {
+    let mut plan = RefsMigration::default();
+    let marker = dir.join(".migrated-attachments");
+    if marker.try_exists()? {
+        if !marker.is_file() { return Err(std::io::Error::other("Invalid attachment migration marker")); }
+        return Ok(plan);
+    }
+    let root = dir.join("attachments");
+    if root.try_exists()? {
+        for entry in fs::read_dir(&root)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() { continue; }
+            let name = entry.file_name().into_string().map_err(|_| std::io::Error::other("Invalid attachment folder name"))?;
+            let short = issue_short_id(&name);
+            if short != name {
+                plan.folders.push((entry.path(), root.join(short)));
+            }
+        }
+    }
+    let path = dir.join("issues.jsonl");
+    if !path.try_exists()? { return Ok(plan); }
+    let mut seen = std::collections::HashSet::new();
+    for line in fs::read_to_string(path)?.split_inclusive('\n') {
+        if !line.trim().is_empty() {
+            let mut issue: serde_json::Value = serde_json::from_str(line)?;
+            if let Some(original) = issue["external_ref"].as_str() {
+                let mut cleaned = original.split(['\n', '|']).map(str::trim)
+                    .filter(|r| is_real_external_ref(r)).collect::<Vec<_>>().join("|");
+                if !cleaned.is_empty() && !seen.insert(cleaned.clone()) { cleaned.clear(); }
+                if cleaned != original {
+                    issue["external_ref"] = cleaned.into();
+                    plan.refs_updated += 1;
+                    plan.jsonl.push_str(&serde_json::to_string(&issue)?);
+                    if line.ends_with('\n') { plan.jsonl.push('\n'); }
+                    continue;
+                }
+            }
+        }
+        plan.jsonl.push_str(line);
+    }
+    Ok(plan)
+}
+
+#[tauri::command]
+async fn check_refs_migration(cwd: Option<String>) -> Result<RefsMigrationStatus, String> {
+    let dir = migration_path(cwd)?.join(".beads");
+    let plan = if has_redirect(&dir) { RefsMigration::default() } else {
+        plan_refs_migration(&dir).map_err(|e| e.to_string())?
+    };
+    Ok(RefsMigrationStatus {
+        needs_migration: plan.refs_updated > 0 || !plan.folders.is_empty(),
+        ref_count: plan.refs_updated,
+        folder_count: plan.folders.len(),
+    })
+}
+
+/// Check all rename conflicts before changing any data. Only JSONL is backed up.
+fn apply_refs_migration(dir: &std::path::Path) -> std::io::Result<u32> {
+    use std::io::{Error, Write};
+    let plan = plan_refs_migration(dir)?;
+    if plan.refs_updated == 0 && plan.folders.is_empty() {
+        return Err(Error::other("No pending attachment migration"));
+    }
+    let mut targets = std::collections::HashSet::new();
+    for (_, target) in &plan.folders {
+        if target.try_exists()? || !targets.insert(target) {
+            return Err(Error::other(format!("Conflicting attachment folder: {}", target.display())));
+        }
+    }
+    if plan.refs_updated > 0 {
+        let path = dir.join("issues.jsonl");
+        let mut backup = tempfile::NamedTempFile::new_in(dir)?;
+        std::io::copy(&mut fs::File::open(&path)?, &mut backup)?;
+        backup.persist_noclobber(dir.join("issues.jsonl.bak-refs-v3-migration"))?;
+        let mut output = tempfile::NamedTempFile::new_in(dir)?;
+        output.write_all(plan.jsonl.as_bytes())?;
+        output.persist(path)?;
+    }
+    for (from, to) in plan.folders {
+        fs::rename(from, to)?;
+    }
+    fs::File::create_new(dir.join(".migrated-attachments"))?;
+    Ok(plan.refs_updated)
+}
+
 #[tauri::command]
 async fn migrate_attachment_refs(cwd: Option<String>) -> Result<MigrateRefsResult, String> {
-    let working_dir = cwd
-        .or_else(|| env::var("BEADS_PATH").ok())
-        .unwrap_or_else(|| {
-            env::current_dir()
-                .map(|p| p.to_string_lossy().to_string())
-                .unwrap_or_else(|_| ".".to_string())
-        });
-
-    let beads_dir = PathBuf::from(&working_dir).join(".beads");
-    if has_redirect(&beads_dir) {
+    let dir = migration_path(cwd)?.join(".beads");
+    if has_redirect(&dir) {
         return Err("Cannot migrate attachment references in a redirected project".into());
     }
-    ensure_refs_migrated_v3(&beads_dir, &working_dir);
-    Ok(MigrateRefsResult { success: true, refs_updated: 0 })
+    let refs_updated = apply_refs_migration(&dir).map_err(|e| e.to_string())?;
+    Ok(MigrateRefsResult { success: true, refs_updated })
 }
 
 #[tauri::command]
@@ -4526,9 +4125,9 @@ async fn copy_file_to_attachments(
         .canonicalize()
         .map_err(|e| format!("Failed to resolve project path: {}", e))?;
 
-    // Build destination directory: {project}/.beads/attachments/{short_id}/
+    // Reuse a full-ID folder while migration is deferred.
     let attachments_dir = abs_project_path.join(".beads").join("attachments");
-    let dest_dir = resolve_attachment_dir(&attachments_dir, &issue_id);
+    let dest_dir = resolve_attachment_dir(&attachments_dir, &issue_id)?;
 
     // Create directory if needed
     fs::create_dir_all(&dest_dir)
@@ -4584,7 +4183,7 @@ async fn list_attachments(project_path: String, issue_id: String) -> Result<Vec<
     };
 
     let attachments_dir = abs_project_path.join(".beads").join("attachments");
-    let issue_dir = resolve_attachment_dir(&attachments_dir, &issue_id);
+    let issue_dir = resolve_attachment_dir(&attachments_dir, &issue_id)?;
 
     if !issue_dir.exists() || !issue_dir.is_dir() {
         return Ok(vec![]);
@@ -4656,7 +4255,7 @@ async fn delete_attachment(project_path: String, issue_id: String, filename: Str
         .map_err(|e| format!("Failed to resolve project path: {}", e))?;
 
     let attachments_dir = abs_project_path.join(".beads").join("attachments");
-    let issue_dir = resolve_attachment_dir(&attachments_dir, &issue_id);
+    let issue_dir = resolve_attachment_dir(&attachments_dir, &issue_id)?;
     let file_path = issue_dir.join(&filename);
 
     if !file_path.exists() {
@@ -5219,35 +4818,10 @@ pub fn run() {
             log::info!("=== Beads Task-Issue Tracker starting ===");
             log::info!("[startup] Extended PATH: {}", get_extended_path());
 
-            // Load config and set CLI binary (auto-detects br→bd if no config exists)
-            let config = load_config();
-            log::info!("[startup] CLI binary: {}", config.cli_binary);
-            *CLI_BINARY.lock().unwrap() = config.cli_binary.clone();
-
-            // Check if CLI binary is accessible
-            // IMPORTANT: Run from /tmp to avoid bd auto-migrating projects in cwd
-            let binary = get_cli_binary();
-            match new_command(&binary)
-                .arg("--version")
-                .current_dir(std::env::temp_dir())
-                .env("PATH", get_extended_path())
-                .output()
-            {
-                Ok(output) if output.status.success() => {
-                    let version = String::from_utf8_lossy(&output.stdout);
-                    log::info!("[startup] {} found: {}", binary, version.trim());
-                }
-                Ok(output) => {
-                    log::warn!("[startup] {} command failed: {}", binary, String::from_utf8_lossy(&output.stderr));
-                }
-                Err(e) => {
-                    log::error!("[startup] {} not found or not executable: {}", binary, e);
-                }
-            }
-
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(guard_project_ipc(tauri::generate_handler![
+            initialize_cli,
             bd_sync,
             bd_repair_database,
             bd_migrate_to_dolt,
@@ -5276,14 +4850,8 @@ pub fn run() {
             log_frontend,
             get_bd_version,
             check_bd_compatibility,
-            get_cli_binary_path,
-            set_cli_binary_path,
-            validate_cli_binary,
             bd_update,
             bd_close,
-            bd_search,
-            bd_label_add,
-            bd_label_remove,
             bd_delete,
             bd_comments_add,
             bd_dep_add,
@@ -5316,7 +4884,7 @@ pub fn run() {
             patch_external_data,
             launch_probe,
             get_project_uses_dolt,
-        ])
+        ]))
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
@@ -5324,6 +4892,191 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fake_bd(binary: &str) -> Result<ActiveBd, String> {
+        assert_eq!(binary, "bd");
+        Ok(ActiveBd { binary: binary.into(), version: "bd version 1.4.0".into(), tuple: (1, 4, 0) })
+    }
+
+    #[test]
+    fn initialize_profile_defaults_only_absent_choices_to_bd() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("settings.json");
+        for config in [None, Some("{}"), Some(r#"{"cli_binary":"bd"}"#)] {
+            if let Some(config) = config { fs::write(&path, config).unwrap(); }
+            let mut active = None;
+            assert_eq!(initialize_profile(&mut active, &path, false, fake_bd), Ok(CliStatus::Ready));
+            assert_eq!(active.unwrap().tuple, (1, 4, 0));
+            assert_eq!(fs::read_to_string(&path).ok().as_deref(), config);
+        }
+        fs::write(&path, "{").unwrap();
+        assert!(initialize_profile(&mut None, &path, false, |_| panic!("invalid config")).is_err());
+    }
+
+    #[test]
+    fn initialize_profile_requires_explicit_choice_before_probing_or_saving() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("settings.json");
+        for binary in ["br", "/bin/br-0.1.13", " /usr/local/bin/br ", r"C:\Tools\BR.EXE",
+            "/bin/beads_rust@0.1.13", r"C:\Tools\BEADS-RUST_0.1.13.EXE", "/bin/beads-rust.1"] {
+            save_config(&path, &AppConfig { cli_binary: binary.into() }).unwrap();
+            let mut active = None;
+            let status = initialize_profile(&mut active, &path, false, |_| panic!("early probe"));
+            assert_eq!(status, Ok(CliStatus::ConfirmationRequired));
+            assert!(active.is_none());
+            let failure = initialize_profile(&mut active, &path, true, |bin| {
+                assert_eq!(bin, "bd");
+                Err("BD_UNAVAILABLE".into())
+            });
+            assert_eq!(failure, Err("BD_UNAVAILABLE".into()));
+            assert!(active.is_none());
+            assert_eq!(load_config(&path).unwrap().cli_binary, binary);
+            assert_eq!(initialize_profile(&mut active, &path, true, fake_bd), Ok(CliStatus::Ready));
+            assert_eq!(load_config(&path).unwrap().cli_binary, "bd");
+            assert_eq!(active.unwrap().binary, "bd");
+        }
+    }
+
+    #[test]
+    fn initialize_profile_does_not_activate_on_persist_failure() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("settings.json");
+        fs::write(&path, r#"{"cli_binary":"br"}"#).unwrap();
+        let mut active = None;
+        let result = initialize_profile(&mut active, &path, true, |bin| {
+            fs::rename(&path, tmp.path().join("original")).unwrap();
+            fs::create_dir(&path).unwrap(); // persist must fail even as root
+            fake_bd(bin)
+        });
+        assert!(result.unwrap_err().starts_with("BD_SAVE_FAILED:"));
+        assert!(active.is_none());
+    }
+
+    #[test]
+    fn ipc_allowed_blocks_project_commands_before_initialization() {
+        assert!(ipc_allowed("initialize_cli"));
+        for command in ["bd_poll_data", "bd_poll_data_cached", "bd_statuses", "bd_types", "bd_sync",
+            "bd_update", "bd_repair_database", "bd_migrate_to_dolt", "bd_check_needs_migration",
+            "get_project_uses_dolt", "list_attachments", "delete_attachment", "check_refs_migration",
+            "start_watching", "fs_exists", "fs_list", "launch_probe", "check_bd_cli_update", "unknown"] {
+            assert!(!ipc_allowed(command), "{command}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn validate_bd_probes_outside_the_project_and_rejects_other_executables() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let tmp = tempfile::tempdir().unwrap();
+        let cli = tmp.path().join("bd");
+        let legacy = tmp.path().join("br");
+        fs::write(&legacy, "#!/bin/sh\ntouch \"$0.called\"\n").unwrap();
+        fs::set_permissions(&legacy, fs::Permissions::from_mode(0o700)).unwrap();
+        symlink(&legacy, &cli).unwrap();
+        let settings = tmp.path().join("settings.json");
+        save_config(&settings, &AppConfig { cli_binary: cli.display().to_string() }).unwrap();
+        assert_eq!(initialize_profile(&mut None, &settings, false, |_| panic!("legacy alias")),
+            Ok(CliStatus::ConfirmationRequired));
+        assert!(validate_bd(legacy.to_str().unwrap()).is_err());
+        assert!(validate_bd(cli.to_str().unwrap()).is_err());
+        assert!(!legacy.with_extension("called").exists());
+        assert!(!cli.with_extension("called").exists());
+        fs::remove_file(&cli).unwrap();
+        assert!(validate_bd(cli.to_str().unwrap()).is_err());
+        for version in ["other 1.4.0", "bd unknown", "bd version 1.4.0"] {
+            fs::write(&cli, format!("#!/bin/sh\n[ \"$*\" = --version ] || exit 1\npwd > \"$0.cwd\"\necho '{version}'\n")).unwrap();
+            fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+            let result = validate_bd(cli.to_str().unwrap());
+            assert_eq!(result.is_ok(), version == "bd version 1.4.0");
+            let cwd = fs::read_to_string(cli.with_extension("cwd")).unwrap();
+            assert!(!std::path::Path::new(cwd.trim()).exists(), "probe should use a disposable directory");
+        }
+    }
+
+    #[test]
+    fn check_refs_migration_leaves_legacy_data_untouched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(".beads");
+        let folder = dir.join("attachments/test-1");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("note.md"), "keep").unwrap();
+        let json = r#"{"id":"test-1","external_ref":"att:note.md"}"#;
+        fs::write(dir.join("issues.jsonl"), json).unwrap();
+        let status = tauri::async_runtime::block_on(check_refs_migration(Some(tmp.path().display().to_string()))).unwrap();
+        assert!(status.needs_migration);
+        assert_eq!((status.ref_count, status.folder_count), (1, 1));
+        assert_eq!(resolve_attachment_dir(&dir.join("attachments"), "test-1").unwrap(), folder);
+        assert_eq!(fs::read_to_string(folder.join("note.md")).unwrap(), "keep");
+        assert_eq!(fs::read_to_string(dir.join("issues.jsonl")).unwrap(), json);
+        assert!(!dir.join(".migrated-attachments").exists());
+    }
+
+
+
+    #[cfg(unix)]
+    #[test]
+    fn find_bd_skips_non_executable_files_and_accepts_explicit_versioned_paths() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        fs::write(tmp.path().join("bd"), "not executable").unwrap();
+        let bd = bin.join("bd");
+        fs::write(&bd, "#!/bin/sh\necho 'bd version 1.4.0'").unwrap();
+        fs::set_permissions(&bd, fs::Permissions::from_mode(0o700)).unwrap();
+        let search = env::join_paths([tmp.path(), &bin]).unwrap();
+        assert_eq!(find_bd(search.to_str().unwrap()), Some(bd.clone()));
+        let versioned = bin.join("bd-1.4.0");
+        fs::rename(bd, &versioned).unwrap();
+        assert_eq!(validate_bd(versioned.to_str().unwrap()).unwrap().tuple, (1, 4, 0));
+    }
+
+    #[test]
+    fn deferred_attachments_stay_together_and_folder_only_migration_works_without_jsonl() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(".beads");
+        let root = dir.join("attachments");
+        fs::create_dir_all(root.join("demo-abc")).unwrap();
+        let note = tmp.path().join("note.md");
+        fs::write(&note, "keep").unwrap();
+        let path = tmp.path().display().to_string();
+        tauri::async_runtime::block_on(async {
+            copy_file_to_attachments(path.clone(), note.display().to_string(), "demo-abc".into()).await.unwrap();
+            assert!(root.join("demo-abc/note.md").is_file());
+            assert!(!root.join("abc").exists());
+            assert_eq!(list_attachments(path.clone(), "demo-abc".into()).await.unwrap().len(), 1);
+            let status = check_refs_migration(Some(path.clone())).await.unwrap();
+            assert_eq!((status.ref_count, status.folder_count), (0, 1));
+            assert!(migrate_attachment_refs(Some(path)).await.unwrap().success);
+        });
+        assert_eq!(fs::read_to_string(root.join("abc/note.md")).unwrap(), "keep");
+        assert!(dir.join(".migrated-attachments").is_file());
+    }
+
+    #[test]
+    fn migration_conflict_and_backup_failure_preserve_originals_without_marking_success() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(".beads");
+        let root = dir.join("attachments");
+        fs::create_dir_all(root.join("demo-abc")).unwrap();
+        fs::create_dir(root.join("abc")).unwrap();
+        let json = r#"{"id":"demo-abc","external_ref":"att:note.md|redmine-1"}"#;
+        let backup = dir.join("issues.jsonl.bak-refs-v3-migration");
+        fs::write(dir.join("issues.jsonl"), json).unwrap();
+        let run = || tauri::async_runtime::block_on(migrate_attachment_refs(Some(tmp.path().display().to_string())));
+        assert!(run().is_err());
+        assert!(!backup.exists());
+        fs::remove_dir(root.join("abc")).unwrap();
+        fs::create_dir(&backup).unwrap();
+        assert!(run().is_err());
+        assert!(!dir.join(".migrated-attachments").exists());
+        assert!(root.join("demo-abc").is_dir());
+        assert_eq!(fs::read_to_string(dir.join("issues.jsonl")).unwrap(), json);
+        fs::remove_dir(&backup).unwrap();
+        assert_eq!(run().unwrap().refs_updated, 1);
+        assert_eq!(fs::read_to_string(backup).unwrap(), json);
+        assert!(dir.join(".migrated-attachments").is_file());
+    }
 
     #[cfg(unix)]
     #[test]
@@ -5356,8 +5109,7 @@ esac
 exec "$BD_TEST_BINARY" "$@"
 "#).unwrap();
         fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
-        *CLI_BINARY.lock().unwrap() = cli.display().to_string();
-        reset_bd_version_cache();
+        *ACTIVE_BD.lock().unwrap() = Some(validate_bd(cli.to_str().unwrap()).unwrap());
         // Even a modern project without local Dolt markers must not run remote sync.
         let unmarked = tempfile::tempdir().unwrap();
         fs::create_dir(unmarked.path().join(".beads")).unwrap();
@@ -5406,7 +5158,7 @@ exec "$BD_TEST_BINARY" "$@"
     #[ignore = "run separately with isolated HOME and absolute BD_TEST_BINARY (bd 1.3.4 or 1.4.0)"]
     fn delete_preserves_other_attachments() {
         let binary = env::var("BD_TEST_BINARY").unwrap();
-        tauri::async_runtime::block_on(set_cli_binary_path(binary.clone())).unwrap();
+        *ACTIVE_BD.lock().unwrap() = Some(validate_bd(&binary).unwrap());
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let bd = |args: &[&str]| {
@@ -5449,8 +5201,8 @@ exec "$BD_TEST_BINARY" "$@"
     #[test]
     fn show_details_distinguishes_omitted_collections_from_empty() {
         for client in [
-            None, Some((CliClient::Br, 1, 4, 0)),
-            Some((CliClient::Bd, 0, 60, 0)), Some((CliClient::Bd, 1, 2, 0)),
+            None,
+            Some((0, 60, 0)), Some((1, 2, 0)),
         ] {
             assert!(show_detail_flags(client).is_empty());
         }
@@ -5477,7 +5229,7 @@ exec "$BD_TEST_BINARY" "$@"
             assert!(env::var_os(key).is_none(), "unset {key} before running this test");
         }
         let binary = env::var("BD_TEST_BINARY").unwrap();
-        tauri::async_runtime::block_on(set_cli_binary_path(binary.clone())).unwrap();
+        *ACTIVE_BD.lock().unwrap() = Some(validate_bd(&binary).unwrap());
         let tmp = tempfile::tempdir().unwrap();
         let bd = |args: &[&str]| {
             let out = Command::new(&binary).current_dir(tmp.path()).args(args).output().unwrap();
@@ -5518,7 +5270,7 @@ exec "$BD_TEST_BINARY" "$@"
     #[ignore = "run separately with isolated HOME and absolute BD_TEST_BINARY (bd 1.3.4 or 1.4.0)"]
     fn bd_ready_and_poll_match_cli_ids() {
         let binary = env::var("BD_TEST_BINARY").unwrap();
-        tauri::async_runtime::block_on(set_cli_binary_path(binary.clone())).unwrap();
+        *ACTIVE_BD.lock().unwrap() = Some(validate_bd(&binary).unwrap());
         let tmp = tempfile::tempdir().unwrap();
         let bd = |args: &[&str]| {
             let out = Command::new(&binary).current_dir(tmp.path()).args(args).output().unwrap();
@@ -5578,7 +5330,7 @@ if [ "$1" = ready ]; then echo 'ready refused' >&2; exit 1; fi
 exec "$BD_TEST_BINARY" "$@"
 "#).unwrap();
             fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
-            tauri::async_runtime::block_on(set_cli_binary_path(cli.display().to_string())).unwrap();
+            *ACTIVE_BD.lock().unwrap() = Some(validate_bd(cli.to_str().unwrap()).unwrap());
             let path = tmp.path().display().to_string();
             bd(&["create", "after failure", "--silent"]);
             let poll = tauri::async_runtime::block_on(bd_poll_data(Some(path.clone()))).unwrap();
@@ -5586,15 +5338,15 @@ exec "$BD_TEST_BINARY" "$@"
             assert!(poll.ready_issues.is_none());
             assert!(poll.ready_error.unwrap().contains("ready refused"));
             assert!(!tauri::async_runtime::block_on(bd_check_changed(Some(path))).unwrap());
-            tauri::async_runtime::block_on(set_cli_binary_path(binary.clone())).unwrap();
+            *ACTIVE_BD.lock().unwrap() = Some(validate_bd(&binary).unwrap());
             check(102, true, false);
         }
     }
 
     #[test]
     fn notes_clear_is_versioned_and_replacement_never_forced() {
-        let old = Some((CliClient::Bd, 1, 3, 4));
-        let new = Some((CliClient::Bd, 1, 4, 0));
+        let old = Some((1, 3, 4));
+        let new = Some((1, 4, 0));
         assert_eq!(notes_update_args("", old).unwrap(), ["--notes", ""]);
         assert_eq!(notes_update_args("", new).unwrap(), ["--clear-notes"]);
         assert!(notes_update_args("", None).is_err());
@@ -5604,27 +5356,27 @@ exec "$BD_TEST_BINARY" "$@"
     }
 
     // -------------------------------------------------------------------------
-    // should_use_export (pure helper, testable without global CLI_CLIENT_INFO)
+    // should_use_export (pure helper, testable without global ACTIVE_BD)
     // -------------------------------------------------------------------------
 
     #[test]
     fn test_should_use_export_bd_major0_false() {
-        assert!(!should_use_export(Some((CliClient::Bd, 0, 57, 0))));
+        assert!(!should_use_export(Some((0, 57, 0))));
     }
 
     #[test]
     fn test_should_use_export_bd_major1_true() {
-        assert!(should_use_export(Some((CliClient::Bd, 1, 0, 0))));
+        assert!(should_use_export(Some((1, 0, 0))));
     }
 
     #[test]
     fn system_records_use_list_only_on_supported_bd() {
         for version in [(1, 3, 4), (1, 4, 0), (2, 0, 0)] {
-            let client = Some((CliClient::Bd, version.0, version.1, version.2));
+            let client = Some((version.0, version.1, version.2));
             assert!(!should_use_export(client));
             assert_eq!(system_list_flags(client), &["--include-gates", "--include-infra"]);
         }
-        for client in [Some((CliClient::Bd, 1, 3, 3)), Some((CliClient::Br, 1, 4, 0))] {
+        for client in [Some((1, 3, 3)), Some((1, 2, 0))] {
             assert!(should_use_export(client));
             assert!(system_list_flags(client).is_empty());
         }
@@ -5647,14 +5399,7 @@ exec "$BD_TEST_BINARY" "$@"
     }
 
     #[test]
-    fn test_should_use_export_br_any_true() {
-        assert!(should_use_export(Some((CliClient::Br, 0, 1, 0))));
-        assert!(should_use_export(Some((CliClient::Br, 1, 0, 0))));
-    }
-
-    #[test]
     fn test_should_use_export_unknown_false() {
-        assert!(!should_use_export(Some((CliClient::Unknown, 1, 0, 0))));
         assert!(!should_use_export(None));
     }
 
@@ -6201,23 +5946,20 @@ exit 1
 
     #[test]
     fn ready_args_preserve_legacy_clients() {
-        assert_eq!(ready_args(Some((CliClient::Bd, 1, 3, 4))), ["--limit=0"]);
-        assert_eq!(ready_args(Some((CliClient::Bd, 1, 4, 0))), ["--limit=0"]);
-        assert!(ready_args(Some((CliClient::Bd, 0, 49, 6))).is_empty());
-        assert!(ready_args(Some((CliClient::Br, 0, 1, 13))).is_empty());
+        assert_eq!(ready_args(Some((1, 3, 4))), ["--limit=0"]);
+        assert_eq!(ready_args(Some((1, 4, 0))), ["--limit=0"]);
+        assert!(ready_args(Some((0, 49, 6))).is_empty());
         assert!(ready_args(None).is_empty());
     }
 
     #[test]
     fn supports_legacy_sync_distinguishes_remote_and_unknown_clients() {
-        assert_eq!(supports_legacy_sync(Some((CliClient::Br, 0, 1, 13))), Ok(true));
-        assert_eq!(supports_legacy_sync(Some((CliClient::Bd, 0, 49, 6))), Ok(true));
-        assert_eq!(supports_legacy_sync(Some((CliClient::Bd, 0, 55, 0))), Ok(true));
-        assert_eq!(supports_legacy_sync(Some((CliClient::Bd, 0, 56, 0))), Ok(false));
-        assert_eq!(supports_legacy_sync(Some((CliClient::Bd, 1, 3, 4))), Ok(false));
-        assert_eq!(supports_legacy_sync(Some((CliClient::Bd, 1, 4, 0))), Ok(false));
+        assert_eq!(supports_legacy_sync(Some((0, 49, 6))), Ok(true));
+        assert_eq!(supports_legacy_sync(Some((0, 55, 0))), Ok(true));
+        assert_eq!(supports_legacy_sync(Some((0, 56, 0))), Ok(false));
+        assert_eq!(supports_legacy_sync(Some((1, 3, 4))), Ok(false));
+        assert_eq!(supports_legacy_sync(Some((1, 4, 0))), Ok(false));
         assert_eq!(supports_legacy_sync(None), Err("SYNC_CLI_UNKNOWN"));
-        assert_eq!(supports_legacy_sync(Some((CliClient::Unknown, 1, 0, 0))), Err("SYNC_CLI_UNKNOWN"));
     }
 
     // -------------------------------------------------------------------------

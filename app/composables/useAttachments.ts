@@ -7,8 +7,16 @@ export interface AttachmentFile {
   modified: number   // mtime epoch seconds
 }
 
+/** Extract both folder names from the backend conflict without translating issue IDs. */
+export function attachmentFolderConflict(error: unknown) {
+  const match = /^Conflicting attachment folders: (.+) and (.+)$/.exec(error instanceof Error ? error.message : String(error))
+  return match ? { full: match[1]!, short: match[2]! } : null
+}
+
 // In-memory cache per issue
 const cache = new Map<string, AttachmentFile[]>()
+
+let cacheGeneration = 0
 
 export function useAttachments() {
   const { beadsPath } = useBeadsPath()
@@ -18,15 +26,12 @@ export function useAttachments() {
     let files = cache.get(cacheKey)
 
     if (!files) {
-      try {
-        files = await invoke<AttachmentFile[]>('list_attachments', {
-          projectPath: beadsPath.value || '.',
-          issueId,
-        })
-        cache.set(cacheKey, files)
-      } catch {
-        files = []
-      }
+      const generation = cacheGeneration
+      files = await invoke<AttachmentFile[]>('list_attachments', {
+        projectPath: beadsPath.value || '.',
+        issueId,
+      })
+      if (generation === cacheGeneration) cache.set(cacheKey, files)
     }
 
     return {
@@ -45,6 +50,7 @@ export function useAttachments() {
   }
 
   function clearCache(issueId?: string) {
+    cacheGeneration++
     if (issueId) {
       cache.delete(`${beadsPath.value}:${issueId}`)
     } else {

@@ -1,4 +1,5 @@
 import { useI18n } from 'vue-i18n'
+import { attachmentFolderConflict } from '~/composables/useAttachments'
 import type { Issue, ChildIssue } from '~/types/issue'
 import { bdAvailableRelationTypes, checkBdCompatibility, logFrontend } from '~/utils/bd-api'
 
@@ -66,7 +67,7 @@ export function useIssueDialogs() {
   const { t } = useI18n()
   const { dashboard, issues, filteredIssues, selectedIssue, isUpdating, error: issueError, fetchIssues, fetchIssue, updateIssue, closeIssue, deleteIssue, addDependency, removeDependency, addRelation, removeRelation, selectIssue } = useIssues()
   const { beadsPath } = useBeadsPath()
-  const { notify, success: notifySuccess, error: notifyError } = useNotification()
+  const { warning: notifyWarning, success: notifySuccess, error: notifyError } = useNotification()
   const { fetchStats } = dashboard
 
   // Computed: available issues for dependency/relation dialogs
@@ -137,28 +138,13 @@ export function useIssueDialogs() {
     const issueTitle = selectedIssue.value.title
     isClosing.value = true
     try {
-      const result = await closeIssue(issueId)
-      await fetchStats()
-
-      // br --suggest-next: enrich the close notification with unblocked issues
-      let closeDesc = issueTitle
-      let hasSuggestions = false
-      if (result && typeof result === 'object') {
-        const data = result as Record<string, unknown>
-        const suggested = data.unblocked as Array<{ id: string; title?: string }> | undefined
-        if (suggested?.length) {
-          hasSuggestions = true
-          const unblockedList = suggested.map(s => s.id).join(', ')
-          const unblockedMsg = suggested.length === 1
-            ? t('notifications.issue.unblockedOne', { ids: unblockedList })
-            : t('notifications.issue.unblockedMany', { count: suggested.length, ids: unblockedList })
-          closeDesc = closeDesc ? `${closeDesc} — ${unblockedMsg}` : unblockedMsg
-        }
+      if (!await closeIssue(issueId)) {
+        notifyError(t('notifications.issue.closeFailed', { id: issueId }), issueError.value || issueTitle, { issueId })
+        return
       }
-      // Longer duration when showing unblocked issues so user has time to read
-      notifySuccess(t('notifications.issue.closed', { id: issueId }), closeDesc, { issueId, durationMs: hasSuggestions ? 6000 : undefined })
-    } catch {
-      notifyError(t('notifications.issue.closeFailed', { id: issueId }), issueTitle, { issueId })
+      notifySuccess(t('notifications.issue.closed', { id: issueId }), issueTitle, { issueId })
+      if (issueError.value) notifyWarning(t('notifications.issue.refreshFailed'), issueError.value, { issueId })
+      await fetchStats()
     } finally {
       isClosing.value = false
       isCloseDialogOpen.value = false
@@ -194,6 +180,11 @@ export function useIssueDialogs() {
           issueId: selectedIssue.value.id,
         })
       } catch (error) {
+        const conflict = attachmentFolderConflict(error)
+        if (conflict) {
+          notifyError(t('notifications.issue.attachmentConflict', conflict))
+          break
+        }
         logFrontend('error', '[useIssueDialogs] Failed to copy file: ' + sourcePath + ' ' + (error instanceof Error ? error.message : String(error))).catch(() => {})
       }
     }

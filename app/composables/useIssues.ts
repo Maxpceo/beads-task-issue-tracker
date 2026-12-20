@@ -2,7 +2,7 @@ import { ref, computed, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Issue, CreateIssuePayload, UpdateIssuePayload } from '~/types/issue'
 import { useNotification } from '~/composables/useNotification'
-import { bdList, bdCount, bdShow, bdCreate, bdUpdate, bdClose, bdDelete, bdAddComment, bdAddDependency, bdRemoveDependency, bdAddRelation, bdRemoveRelation, bdCheckChanged, bdPollData, bdPollDataCached, bdSearch, bdLabelAdd, bdLabelRemove, logFrontend, type BdListOptions, type PollData } from '~/utils/bd-api'
+import { bdList, bdCount, bdShow, bdCreate, bdUpdate, bdClose, bdDelete, bdAddComment, bdAddDependency, bdRemoveDependency, bdAddRelation, bdRemoveRelation, bdCheckChanged, bdPollData, bdPollDataCached, logFrontend, type BdListOptions, type PollData } from '~/utils/bd-api'
 import { useProjectStorage } from '~/composables/useProjectStorage'
 import { useDashboard } from '~/composables/useDashboard'
 import {
@@ -51,8 +51,6 @@ export function setLocalWriteNotifier(fn: (() => void) | null) {
 
 // Shared state across all components (singleton pattern)
 const issues = ref<Issue[]>([])
-const brSearchResults = ref<Issue[] | null>(null)
-let searchRequest = 0
 const readyOnly = ref(false)
 const selectedIssue = ref<Issue | null>(null)
 let detailRequest = 0
@@ -86,7 +84,6 @@ export async function endProjectSwitch() {
  */
 export function resetForTests() {
   issues.value = []
-  brSearchResults.value = null
   readyOnly.value = false
   selectedIssue.value = null
   isLoading.value = false
@@ -231,7 +228,7 @@ export function useIssues() {
   const { pinnedIssueIds } = usePinnedIssues()
   const dashboard = useDashboard(issues)
 
-  // Helper to get the current path (for IPC or web)
+  // Helper to get the current path for IPC
   const getPath = () => beadsPath.value && beadsPath.value !== '.' ? beadsPath.value : undefined
 
   // bd can add a comment without changing updated_at. Never replace the open
@@ -497,7 +494,6 @@ export function useIssues() {
    * `fetchPollData` for symmetry.
    */
   const applyWarmUpSnapshot = (snapshot: { issues: Issue[]; readyIssues: Issue[] }) => {
-    brSearchResults.value = null
     issues.value = snapshot.issues
     lastKnownCount.value = snapshot.issues.length
     const maxUpdated = snapshot.issues.reduce(
@@ -524,15 +520,9 @@ export function useIssues() {
   }
 
   const showingReady = computed(() => readyOnly.value && !filters.value.search?.trim())
-  const listIssues = computed(() => {
-    if (!brSearchResults.value) return issues.value
-    // Keep br matches and their order, but reflect edits to rows already in the project.
-    const byId = new Map(issues.value.map(issue => [issue.id, issue]))
-    return brSearchResults.value.map(hit => byId.get(hit.id) ?? hit)
-  })
   const filteredIssues = computed(() =>
     filterIssuesPure(
-      listIssues.value, filters.value, exclusions.value, workflowStatuses.value,
+      issues.value, filters.value, exclusions.value, workflowStatuses.value,
       showingReady.value ? dashboard.readyIssues.value : undefined,
     )
   )
@@ -555,7 +545,7 @@ export function useIssues() {
   // Computed for hierarchical grouping of epics and their children
   const groupedIssues = computed((): IssueGroup[] =>
     // Do not restore an unready parent epic into the Ready result.
-    groupIssuesPure(paginatedIssues.value, listIssues.value, !showingReady.value)
+    groupIssuesPure(paginatedIssues.value, issues.value, !showingReady.value)
   )
 
   const totalPages = computed(() =>
@@ -711,27 +701,44 @@ export function useIssues() {
   }
 
   const closeIssue = async (id: string) => {
+    const path = getPath()
     isLoading.value = true
     error.value = null
 
-    try {
-      // Find issues that were blocked by this one BEFORE closing
-      const dependentIds = issues.value
-        .filter(i => i.blockedBy?.includes(id))
-        .map(i => i.id)
+    const dependentIds = issues.value
+      .filter(i => i.blockedBy?.includes(id))
+      .map(i => i.id)
 
-      const result = await bdClose(id, getPath())
+    try {
+      const result = await bdClose(id, path)
+      const rows = Array.isArray(result) ? result : [result]
+      if (!rows.some(row => row?.id === id && row.status === 'closed')) {
+        throw new Error(t('notifications.issue.closeUnconfirmed', { id }))
+      }
+    } catch (e) {
+      if (path === getPath()) {
+        error.value = e instanceof Error ? e.message : String(e)
+        isLoading.value = false
+      }
+      return false
+    }
+
+    try {
+      // A confirmed write remains successful even if a subsequent refresh fails.
+      if (path !== getPath()) return true
       localWriteNotifier?.()
       await fetchIssues()
+      if (path !== getPath()) return true
       if (selectedIssue.value?.id === id) {
         await fetchIssue(id)
       }
 
       // Re-fetch dependent issues so their blockedBy is refreshed (#7)
       // Use bdShow directly to avoid overwriting selectedIssue
-      const path = getPath()
       for (const depId of dependentIds) {
+        if (path !== getPath()) return true
         const fresh = await bdShow(depId, path)
+        if (path !== getPath()) return true
         if (fresh) {
           const idx = issues.value.findIndex(i => i.id === depId)
           const existing = idx !== -1 ? issues.value[idx] : undefined
@@ -751,13 +758,12 @@ export function useIssues() {
         pruneClosedBlockers([selectedIssue.value, ...issues.value])
       }
 
-      return result
+      return true
     } catch (e) {
-      error.value = e instanceof Error ? e.message : 'Failed to close issue'
-      return false
+      if (path === getPath()) error.value = loadFailure(e, String(e))
+      return true
     } finally {
-      isLoading.value = false
-
+      if (path === getPath()) isLoading.value = false
     }
   }
 
@@ -776,7 +782,6 @@ export function useIssues() {
         lastKnownCount.value = issues.value.length
       }
 
-      if (brSearchResults.value) brSearchResults.value = brSearchResults.value.filter(hit => hit.id !== id)
 
       // Clear selection if deleted issue was selected
       if (selectedIssue.value?.id === id) {
@@ -937,82 +942,12 @@ export function useIssues() {
   // Clear all issues data (used when removing last favorite)
   const clearIssues = () => {
     detailRequest++
-    searchRequest++
-    brSearchResults.value = null
     issues.value = []
     selectedIssue.value = null
     lastKnownCount.value = 0
     lastKnownUpdated.value = null
     error.value = null
     newlyAddedIds.value = new Set()
-  }
-
-  // br-only: Full-text search via CLI (replaces client-side filtering when br is active)
-  const searchIssues = async (query: string) => {
-    const request = ++searchRequest
-    if (!query) {
-      brSearchResults.value = null
-      return
-    }
-    error.value = null
-    const pathAtStart = beadsPath.value
-    try {
-      const results = await bdSearch(query, getPath())
-      if (request !== searchRequest) return
-
-      if (beadsPath.value !== pathAtStart) {
-        logFrontend('debug', `[searchIssues] bail: path ${pathAtStart}→${beadsPath.value}`).catch(() => {})
-        return
-      }
-
-      // Only the table uses br search results; the dashboard still needs the full project.
-      readyOnly.value = false
-      brSearchResults.value = deduplicateIssues(results || [])
-    } catch (e) {
-      if (request !== searchRequest) return
-      if (beadsPath.value !== pathAtStart) {
-        const msg = e instanceof Error ? e.message : String(e)
-        logFrontend('warn', `[searchIssues] suppressed stale-path error: ${msg} (was=${pathAtStart})`).catch(() => {})
-        return
-      }
-      error.value = e instanceof Error ? e.message : 'Search failed'
-    }
-  }
-
-  // br-only: Granular label add (uses `br label add` instead of full update)
-  const addLabel = async (id: string, label: string) => {
-    isUpdating.value = true
-    error.value = null
-    try {
-      await bdLabelAdd(id, label, getPath())
-      localWriteNotifier?.()
-      // Refresh the issue to reflect the change
-      await fetchIssue(id)
-      return true
-    } catch (e) {
-      error.value = e instanceof Error ? e.message : 'Failed to add label'
-      return false
-    } finally {
-      isUpdating.value = false
-    }
-  }
-
-  // br-only: Granular label remove (uses `br label remove` instead of full update)
-  const removeLabel = async (id: string, label: string) => {
-    isUpdating.value = true
-    error.value = null
-    try {
-      await bdLabelRemove(id, label, getPath())
-      localWriteNotifier?.()
-      // Refresh the issue to reflect the change
-      await fetchIssue(id)
-      return true
-    } catch (e) {
-      error.value = e instanceof Error ? e.message : 'Failed to remove label'
-      return false
-    } finally {
-      isUpdating.value = false
-    }
   }
 
   return {
@@ -1065,9 +1000,5 @@ export function useIssues() {
     checkForChanges,
     clearIssues,
     newlyAddedIds,
-    // br-only features
-    searchIssues,
-    addLabel,
-    removeLabel,
   }
 }

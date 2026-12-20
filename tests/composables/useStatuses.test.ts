@@ -4,10 +4,8 @@ import { invoke } from '@tauri-apps/api/core'
 import { logFrontend } from '~/utils/bd-api'
 import { makeDeferred } from '../helpers/deferred'
 
-const beadsPath = ref('/tmp/plain')
-const cliBinary = ref('bd')
-vi.mock('~/composables/useBeadsPath', () => ({ useBeadsPath: () => ({ beadsPath }) }))
-vi.mock('~/composables/useCliClient', () => ({ useCliClient: () => ({ cliBinary }) }))
+const beadsPath = ref<string | null>(null)
+vi.mock('~/composables/useCliClient', () => ({ useCliClient: () => ({ catalogPath: beadsPath }) }))
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(),
 }))
@@ -24,6 +22,9 @@ describe('useStatuses', () => {
   it('shares the active catalog, drops old choices and ignores a late reply on returning to a project', async () => {
     const { useStatuses } = await import('~/composables/useStatuses')
     const { statuses, getMeta, statusLoadFailed } = useStatuses()
+    expect(invoke).not.toHaveBeenCalled()
+    beadsPath.value = '/tmp/plain'
+    await Promise.resolve()
     expect(statusLoadFailed.value).toBe(false)
     expect(getMeta('open')?.icon).toBe('○')
     const late = makeDeferred<unknown>()
@@ -43,7 +44,7 @@ describe('useStatuses', () => {
     expect(statusLoadFailed.value).toBe(false)
   })
 
-  it('signals a malformed catalog instead of assigning active, and recovers on a CLI switch', async () => {
+  it('signals a malformed catalog instead of assigning active, and recovers on a project switch', async () => {
     const { useStatuses } = await import('~/composables/useStatuses')
     const { statusLoadFailed, getMeta, refresh } = useStatuses()
     vi.mocked(invoke).mockResolvedValueOnce({ ...plain, custom_statuses: [{ name: 'review', category: '?' }] })
@@ -51,7 +52,7 @@ describe('useStatuses', () => {
     expect(statusLoadFailed.value).toBe(true)
     expect(getMeta('review')).toBeUndefined()
     expect(logFrontend).toHaveBeenCalledWith('warn', expect.stringContaining('review:?'))
-    cliBinary.value = 'br'
+    beadsPath.value = '/tmp/other'
     await Promise.resolve()
     expect(statusLoadFailed.value).toBe(false)
     expect(getMeta('open')?.icon).toBe('○')

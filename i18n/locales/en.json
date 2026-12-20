@@ -1,4 +1,15 @@
 {
+  "cliStartup": {
+    "title": "Beads CLI required",
+    "legacy": "Tracker no longer supports br",
+    "warning": "Your settings specify br. Tracker now uses only bd. Your project will stay closed until you choose bd. Any migration requires separate confirmation.",
+    "choose": "Use bd",
+    "retry": "Try again",
+    "checking": "Checking bd…",
+    "unavailable": "Could not find or verify bd. Install the Beads CLI or check its path, then try again.",
+    "saveFailed": "Could not save your choice. Check write access to settings.json and try again.",
+    "initFailed": "Could not initialize bd. Check settings.json and try again."
+  },
   "app": {
     "title": "Beads Task-Issue Tracker"
   },
@@ -49,10 +60,8 @@
       "saveFailed": "Failed to save issue",
       "commentAdded": "Comment added",
       "commentFailed": "Failed to add comment",
-      "attachmentsMigrated": "Attachments migrated",
-      "attachmentsMigratedDesc": "Attachment references and folders have been updated to the new format.",
       "attachmentsUpdated": "Attachments updated",
-      "attachmentsUpdatedDesc": "File references have been updated for br CLI compatibility.",
+      "attachmentsUpdatedDesc": "Attachment references and folders have been updated.",
       "dbRepaired": "Database repaired",
       "dbRepairedDesc": "Your issues have been restored successfully.",
       "allDbsRepaired": "All databases repaired",
@@ -88,10 +97,17 @@
         "migrating": "Migrating..."
       },
       "attachmentRefs": {
-        "title": "Attachment Update Required",
-        "intro": "Attachments now use the filesystem directly. This cleanup removes old attachment paths from external references. One-time operation.",
-        "backupNote": "A backup of your data will be created before any changes are made.",
-        "counter": "no issues with references to clean up | {count} issue with references to clean up | {count} issues with references to clean up",
+        "conflict": "Conflicting attachment folder: {path}",
+        "invalidMarker": "The attachment migration marker is invalid.",
+        "invalidFolder": "Invalid attachment folder name.",
+        "noPending": "There are no attachment changes to migrate.",
+        "redirected": "Attachment references cannot be migrated in a redirected project.",
+        "unknownProject": "Could not determine the Beads project path.",
+        "failed": "Attachment migration failed.",
+        "title": "Update attachment storage?",
+        "intro": "Tracker will remove old attachment paths and markers from issues.jsonl, normalize external references and clear duplicate values after the first. Attachment folders will be renamed from full to short issue IDs.",
+        "backupNote": "Only issues.jsonl is backed up before rewriting it. Folders and attachments are not backed up.",
+        "counter": "Issues with changed references: {count}. Folders to rename: {folders}.",
         "error": "Error: {message}",
         "updateNow": "Update Now",
         "updating": "Updating..."
@@ -105,6 +121,10 @@
     "issue": {
       "created": "Issue {id} created",
       "closed": "Issue {id} closed",
+      "closeUnconfirmed": "bd did not confirm that {id} was closed.",
+      "attachmentConflict": "Both attachment folders exist: {full} and {short}. Resolve the conflict before using attachments.",
+      "attachmentReadFailed": "Could not load attachments: {message}",
+      "refreshFailed": "The issue was closed, but related issues could not be refreshed.",
       "closeFailed": "Failed to close {id}",
       "reopened": "Issue {id} reopened",
       "reopenFailed": "Failed to reopen {id}",
@@ -115,9 +135,7 @@
       "deleteFailed": "Failed to delete issue",
       "deleteFailedDesc": "Could not delete {id}",
       "deleteFailedGeneric": "Could not delete the issue",
-      "deletedMany": "no issues deleted | {count} issue deleted | {count} issues deleted",
-      "unblockedOne": "Unblocked: {ids}",
-      "unblockedMany": "{count} unblocked: {ids}"
+      "deletedMany": "no issues deleted | {count} issue deleted | {count} issues deleted"
     },
     "epic": {
       "deleted": "Epic {id} deleted",
@@ -324,9 +342,7 @@
     },
     "cliClient": {
       "title": "CLI Client",
-      "brDescription": "Beads Rust (SQLite + JSONL)",
-      "bdDescription": "Original Beads CLI (Go)",
-      "switching": "Switching client..."
+      "bdDescription": "Tracker uses the Beads CLI for all project operations."
     },
     "display": {
       "title": "Display Options",

@@ -4,7 +4,7 @@ import type { Issue } from '~/types/issue'
 import { makeDeferred } from '../helpers/deferred'
 import { useFilters } from '~/composables/useFilters'
 import { useExclusionFilters } from '~/composables/useExclusionFilters'
-import { bdAddComment, bdCheckChanged, bdCreate, bdDelete, bdPollData, bdList, bdRemoveDependency, bdShow, bdSearch, bdUpdate, logFrontend } from '~/utils/bd-api'
+import { bdAddComment, bdCheckChanged, bdCreate, bdDelete, bdPollData, bdList, bdRemoveDependency, bdShow, bdClose, bdUpdate, logFrontend } from '~/utils/bd-api'
 import type { PollData } from '~/utils/bd-api'
 
 // Мокируем все composable-зависимости useIssues до импорта
@@ -41,9 +41,6 @@ vi.mock('~/utils/bd-api', () => ({
   bdCheckChanged: vi.fn(),
   bdPollData: vi.fn().mockResolvedValue({ openIssues: [], closedIssues: [], readyIssues: [] }),
   bdPollDataCached: vi.fn().mockResolvedValue(null),
-  bdSearch: vi.fn().mockResolvedValue([]),
-  bdLabelAdd: vi.fn().mockResolvedValue(undefined),
-  bdLabelRemove: vi.fn().mockResolvedValue(undefined),
   logFrontend: vi.fn().mockReturnValue(Promise.resolve()),
 }))
 
@@ -694,68 +691,26 @@ describe('fetchIssue — stale-path guard', () => {
   })
 })
 
-describe('searchIssues — stale-path guard', () => {
+describe('closeIssue', () => {
   beforeEach(() => {
-    beadsPathRef.value = '/proj/A'
     resetForTests()
-    vi.mocked(bdSearch).mockReset()
+    vi.clearAllMocks()
   })
 
-  it('shows br search results instead of the active Ready snapshot', async () => {
-    const { searchIssues, readyOnly, dashboard, filteredIssues } = useIssues()
-    const hit = makeIssue('search-hit', 'in_progress')
-    dashboard.updateFromPollData({ readyIssues: [makeIssue('other')] })
-    readyOnly.value = true
-    vi.mocked(bdSearch).mockResolvedValueOnce([hit])
-    await searchIssues('hit')
-    expect(filteredIssues.value).toEqual([hit])
-    dashboard.clearStats()
-  })
-
-  it('keeps project counts and rows intact through br searches, including no matches and clearing', async () => {
-    const { issues, searchIssues, dashboard, filteredIssues, updateIssue } = useIssues()
-    const hit = makeIssue('match')
-    issues.value = [hit, makeIssue('other')]
-    dashboard.updateFromPollData({ readyIssues: [hit] })
-    vi.mocked(bdSearch).mockResolvedValueOnce([hit]).mockResolvedValueOnce([])
-    await searchIssues('match')
-    expect(filteredIssues.value).toEqual([hit])
-    expect(dashboard.stats.value).toMatchObject({ total: 2, workflow: 2, ready: 1 })
-    vi.mocked(bdUpdate).mockResolvedValueOnce({ ...hit, title: 'Edited match' })
-    await updateIssue(hit.id, { title: 'Edited match' })
-    expect(filteredIssues.value[0]?.title).toBe('Edited match')
-    await searchIssues('missing')
-    expect(filteredIssues.value).toEqual([])
-    expect(dashboard.stats.value).toMatchObject({ total: 2, workflow: 2, ready: 1 })
-    await searchIssues('')
-    expect(filteredIssues.value.map(i => i.id)).toEqual(['match', 'other'])
-    dashboard.clearStats()
-  })
-
-  it('does not reapply br results after the search is cleared', async () => {
-    const { issues, searchIssues, filteredIssues } = useIssues()
-    issues.value = [makeIssue('project')]
-    const pending = makeDeferred<Issue[]>()
-    vi.mocked(bdSearch).mockReturnValueOnce(pending.promise)
-    const search = searchIssues('previous')
-    await searchIssues('')
-    pending.resolve([])
-    await search
-    expect(filteredIssues.value).toEqual(issues.value)
-  })
-
-  it('does not write issues when path changes during search', async () => {
-    const { promise: ipcPromise, resolve: resolveSearch } = makeDeferred<Issue[]>()
-    vi.mocked(bdSearch).mockReturnValue(ipcPromise)
-
-    const { searchIssues, issues, filteredIssues } = useIssues()
-    const promise = searchIssues('test query')
-    beadsPathRef.value = '/proj/B'
-
-    resolveSearch([makeIssue('a-1'), makeIssue('a-2')])
-    await promise
-
-    expect(issues.value).toEqual([])
-    expect(filteredIssues.value).toEqual([])
+  it('distinguishes a refused write from a confirmed close followed by a failed dependent read', async () => {
+    const { issues, closeIssue, error } = useIssues()
+    issues.value = [{ ...makeIssue('child'), blockedBy: ['parent'] }]
+    vi.mocked(bdClose).mockRejectedValueOnce('refused')
+    expect(await closeIssue('parent')).toBe(false)
+    expect(error.value).toBe('refused')
+    vi.mocked(bdClose).mockResolvedValueOnce([])
+    expect(await closeIssue('parent')).toBe(false)
+    expect(error.value).toBe('notifications.issue.closeUnconfirmed')
+    expect(bdList).not.toHaveBeenCalled()
+    vi.mocked(bdClose).mockResolvedValueOnce([{ id: 'parent', status: 'closed' }])
+    vi.mocked(bdList).mockResolvedValueOnce([makeIssue('parent', 'closed'), makeIssue('child')])
+    vi.mocked(bdShow).mockRejectedValueOnce('refresh refused')
+    expect(await closeIssue('parent')).toBe(true)
+    expect(error.value).toContain('refresh refused')
   })
 })

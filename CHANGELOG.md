@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Tracker now uses only `bd`. Profiles that selected `br` stay closed until you explicitly choose `bd`. Attachment migration requires separate confirmation; existing full-ID folders remain usable if you defer it.
+
 ### Fixed
 
 - Server-mode Dolt projects with a named database open without a local `.dolt` directory. Failed Ready queries no longer trigger repeated polls from the app’s own reads.

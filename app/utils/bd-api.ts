@@ -294,9 +294,7 @@ export function isDoltMigrationError(error: unknown): boolean {
 // Proactively check if a project needs Dolt migration
 // (detects partial migrations and SQLite projects with bd >= 0.50)
 export async function bdCheckNeedsMigration(path?: string): Promise<MigrationStatus> {
-  if (!isTauri()) {
-    return { needsMigration: false, reason: 'web mode' }
-  }
+  if (!isTauri()) throw new Error('IPC_UNAVAILABLE')
   return invoke<MigrationStatus>('bd_check_needs_migration', { cwd: path })
 }
 
@@ -312,7 +310,7 @@ export async function bdMigrateToDolt(path?: string): Promise<MigrateResult> {
 export interface RefsMigrationStatus {
   needsMigration: boolean
   refCount: number
-  justMigrated: boolean
+  folderCount: number
 }
 
 export interface MigrateRefsResult {
@@ -322,7 +320,7 @@ export interface MigrateRefsResult {
 
 export async function bdCheckRefsMigration(path?: string): Promise<RefsMigrationStatus> {
   if (!isTauri()) {
-    return { needsMigration: false, refCount: 0, justMigrated: false }
+    throw new Error('IPC_UNAVAILABLE')
   }
   return invoke<RefsMigrationStatus>('check_refs_migration', { cwd: path })
 }
@@ -382,17 +380,8 @@ export interface PollData {
 }
 
 export async function bdPollData(path?: string): Promise<PollData> {
-  if (isTauri()) {
-    return invoke<PollData>('bd_poll_data', { cwd: path })
-  }
-
-  // Web fallback: make separate calls
-  const [openIssues, closedIssues, ready] = await Promise.all([
-    bdList({ path }),
-    bdList({ path, status: ['closed'] }),
-    bdReady(path).then(readyIssues => ({ readyIssues }), e => ({ readyIssues: null, readyError: String(e) })),
-  ])
-  return { openIssues, closedIssues, ...ready }
+  if (!isTauri()) throw new Error('IPC_UNAVAILABLE')
+  return invoke<PollData>('bd_poll_data', { cwd: path })
 }
 
 /**
@@ -411,7 +400,7 @@ export async function bdPollDataCached(cwd: string): Promise<PollData | null> {
 }
 
 // ============================================================================
-// BD API Functions - Use Tauri invoke in app, fetch in web
+// Project operations must pass through the desktop admission gate.
 // ============================================================================
 
 export interface BdListOptions {
@@ -424,31 +413,17 @@ export interface BdListOptions {
 }
 
 export async function bdList(options: BdListOptions = {}): Promise<Issue[]> {
-  if (isTauri()) {
-    return invoke<Issue[]>('bd_list', {
-      options: {
-        status: options.status,
-        type: options.type,
-        priority: options.priority,
-        assignee: options.assignee,
-        includeAll: options.includeAll,
-        cwd: options.path,
-      },
-    })
-  }
-
-  // Web: use fetch
-  const params = new URLSearchParams()
-  if (options.path && options.path !== '.') params.set('path', options.path)
-  if (options.includeAll) params.set('all', 'true')
-  if (options.status?.length === 1 && options.status[0]) params.set('status', options.status[0])
-  if (options.type?.length) params.set('type', options.type.join(','))
-  if (options.priority?.length) params.set('priority', options.priority.join(','))
-  if (options.assignee) params.set('assignee', options.assignee)
-
-  const queryString = params.toString()
-  const url = queryString ? `/api/bd/list?${queryString}` : '/api/bd/list'
-  return $fetch<Issue[]>(url)
+  if (!isTauri()) throw new Error('IPC_UNAVAILABLE')
+  return invoke<Issue[]>('bd_list', {
+    options: {
+      status: options.status,
+      type: options.type,
+      priority: options.priority,
+      assignee: options.assignee,
+      includeAll: options.includeAll,
+      cwd: options.path,
+    },
+  })
 }
 
 export interface BdCountResult {
@@ -459,120 +434,53 @@ export interface BdCountResult {
 }
 
 export async function bdCount(path?: string): Promise<BdCountResult> {
-  if (isTauri()) {
-    return invoke<BdCountResult>('bd_count', { options: { cwd: path } })
-  }
-
-  const url = path && path !== '.' ? `/api/bd/count?path=${encodeURIComponent(path)}` : '/api/bd/count'
-  return $fetch<BdCountResult>(url)
+  if (!isTauri()) throw new Error('IPC_UNAVAILABLE')
+  return invoke<BdCountResult>('bd_count', { options: { cwd: path } })
 }
 
 export async function bdReady(path?: string): Promise<Issue[]> {
-  if (isTauri()) {
-    return invoke<Issue[]>('bd_ready', { options: { cwd: path } })
-  }
-
-  const url = path && path !== '.' ? `/api/bd/ready?path=${encodeURIComponent(path)}` : '/api/bd/ready'
-  return $fetch<Issue[]>(url)
+  if (!isTauri()) throw new Error('IPC_UNAVAILABLE')
+  return invoke<Issue[]>('bd_ready', { options: { cwd: path } })
 }
 
 export async function bdStatus(path?: string): Promise<unknown> {
-  if (isTauri()) {
-    return invoke('bd_status', { options: { cwd: path } })
-  }
-
-  const url = path && path !== '.' ? `/api/bd/status?path=${encodeURIComponent(path)}` : '/api/bd/status'
-  return $fetch(url)
+  if (!isTauri()) throw new Error('IPC_UNAVAILABLE')
+  return invoke('bd_status', { options: { cwd: path } })
 }
 
 export async function bdShow(id: string, path?: string): Promise<Issue | null> {
-  if (isTauri()) {
-    return invoke<Issue | null>('bd_show', { id, options: { cwd: path } })
-  }
-
-  const url = path && path !== '.' ? `/api/bd/show/${id}?path=${encodeURIComponent(path)}` : `/api/bd/show/${id}`
-  return $fetch<Issue>(url)
+  if (!isTauri()) throw new Error('IPC_UNAVAILABLE')
+  return invoke<Issue | null>('bd_show', { id, options: { cwd: path } })
 }
 
 export async function bdCreate(payload: CreateIssuePayload, path?: string): Promise<Issue | null> {
-  if (isTauri()) {
-    return invoke<Issue | null>('bd_create', {
-      payload: { ...payload, cwd: path },
-    })
-  }
-
-  const url = path && path !== '.' ? `/api/bd/create?path=${encodeURIComponent(path)}` : '/api/bd/create'
-  return $fetch<Issue>(url, {
-    method: 'POST',
-    body: payload,
+  if (!isTauri()) throw new Error('IPC_UNAVAILABLE')
+  return invoke<Issue | null>('bd_create', {
+    payload: { ...payload, cwd: path },
   })
 }
 
 export async function bdUpdate(id: string, payload: UpdateIssuePayload, path?: string): Promise<Issue | null> {
-  if (isTauri()) {
-    return invoke<Issue | null>('bd_update', {
-      id,
-      updates: { ...payload, cwd: path },
-    })
-  }
-
-  const url = path && path !== '.' ? `/api/bd/update/${id}?path=${encodeURIComponent(path)}` : `/api/bd/update/${id}`
-  return $fetch<Issue>(url, {
-    method: 'PATCH',
-    body: payload,
+  if (!isTauri()) throw new Error('IPC_UNAVAILABLE')
+  return invoke<Issue | null>('bd_update', {
+    id,
+    updates: { ...payload, cwd: path },
   })
-}
-
-export async function bdSearch(query: string, path?: string): Promise<Issue[]> {
-  if (isTauri()) {
-    return invoke<Issue[]>('bd_search', { query, options: { cwd: path } })
-  }
-  // Web: no search support — client-side filtering handles it
-  return []
-}
-
-export async function bdLabelAdd(id: string, label: string, path?: string): Promise<void> {
-  if (isTauri()) {
-    return invoke<void>('bd_label_add', { id, label, options: { cwd: path } })
-  }
-  throw new Error('Label operations are only available in the desktop app')
-}
-
-export async function bdLabelRemove(id: string, label: string, path?: string): Promise<void> {
-  if (isTauri()) {
-    return invoke<void>('bd_label_remove', { id, label, options: { cwd: path } })
-  }
-  throw new Error('Label operations are only available in the desktop app')
 }
 
 export async function bdClose(id: string, path?: string): Promise<unknown> {
-  if (isTauri()) {
-    return invoke('bd_close', { id, options: { cwd: path } })
-  }
-
-  const url = path && path !== '.' ? `/api/bd/close/${id}?path=${encodeURIComponent(path)}` : `/api/bd/close/${id}`
-  return $fetch(url, { method: 'POST' })
+  if (!isTauri()) throw new Error('IPC_UNAVAILABLE')
+  return invoke('bd_close', { id, options: { cwd: path } })
 }
 
 export async function bdDelete(id: string, path?: string): Promise<{ success: boolean; id: string }> {
-  if (isTauri()) {
-    return invoke<{ success: boolean; id: string }>('bd_delete', { id, options: { cwd: path } })
-  }
-
-  const url = path && path !== '.' ? `/api/bd/delete/${id}?path=${encodeURIComponent(path)}` : `/api/bd/delete/${id}`
-  return $fetch<{ success: boolean; id: string }>(url, { method: 'DELETE' })
+  if (!isTauri()) throw new Error('IPC_UNAVAILABLE')
+  return invoke<{ success: boolean; id: string }>('bd_delete', { id, options: { cwd: path } })
 }
 
 export async function bdAddComment(id: string, content: string, path?: string): Promise<{ success: boolean }> {
-  if (isTauri()) {
-    return invoke<{ success: boolean }>('bd_comments_add', { id, content, options: { cwd: path } })
-  }
-
-  const url = path && path !== '.' ? `/api/bd/comments/${id}?path=${encodeURIComponent(path)}` : `/api/bd/comments/${id}`
-  return $fetch<{ success: boolean }>(url, {
-    method: 'POST',
-    body: { content },
-  })
+  if (!isTauri()) throw new Error('IPC_UNAVAILABLE')
+  return invoke<{ success: boolean }>('bd_comments_add', { id, content, options: { cwd: path } })
 }
 
 export async function bdAddDependency(issueId: string, blockerId: string, path?: string): Promise<{ success: boolean }> {
@@ -708,8 +616,7 @@ export async function checkBdCliUpdate(): Promise<BdCliUpdateInfo> {
 
 export interface BdCompatibilityInfo {
   version: string
-  /** "bd", "br", or "unknown" */
-  clientType: string
+  clientType: 'bd' | 'unknown'
   versionTuple: number[] | null
   supportsDaemonFlag: boolean
   usesJsonlFiles: boolean
@@ -739,20 +646,11 @@ export async function checkBdCompatibility(): Promise<BdCompatibilityInfo> {
 // CLI Binary Configuration API
 // ============================================================================
 
-export async function getCliBinaryPath(): Promise<string> {
-  if (isTauri()) {
-    return invoke<string>('get_cli_binary_path')
-  }
-  return 'bd'
+/** Only an explicit user action may replace a saved legacy client. */
+export async function initializeCli(confirmBd: boolean): Promise<'ready' | 'confirmationRequired'> {
+  if (!isTauri()) throw new Error('IPC_UNAVAILABLE')
+  return invoke('initialize_cli', { confirmBd })
 }
-
-export async function setCliBinaryPath(path: string): Promise<string> {
-  if (!isTauri()) {
-    throw new Error('CLI binary configuration is only available in the desktop app')
-  }
-  return invoke<string>('set_cli_binary_path', { path })
-}
-
 
 // ============================================================================
 // File System API - For folder picker
@@ -774,22 +672,13 @@ export interface FsListResult {
 }
 
 export async function fsList(path?: string): Promise<FsListResult> {
-  if (isTauri()) {
-    return invoke<FsListResult>('fs_list', { path })
-  }
-
-  return $fetch<FsListResult>('/api/fs/list', {
-    params: path ? { path } : undefined,
-  })
+  if (!isTauri()) throw new Error('IPC_UNAVAILABLE')
+  return invoke<FsListResult>('fs_list', { path })
 }
 
 export async function fsExists(path: string): Promise<boolean> {
-  if (isTauri()) {
-    return invoke<boolean>('fs_exists', { path })
-  }
-
-  // In web mode, assume path exists (can't check filesystem)
-  return true
+  if (!isTauri()) throw new Error('IPC_UNAVAILABLE')
+  return invoke<boolean>('fs_exists', { path })
 }
 
 // ============================================================================
