@@ -1,5 +1,17 @@
 {
   "packages": [
     "npm:pi-subagents@0.90.0"
-  ]
+  ],
+  "subagents": {
+    "defaultThinking": "medium",
+    "agentOverrides": {
+      "scout": { "thinking": "medium" },
+      "worker": { "thinking": "medium" },
+      "oracle": { "thinking": "medium" },
+      "reviewer": { "thinking": "high" },
+      "evidence-auditor": { "thinking": "high" },
+      "architect": { "thinking": "high" },
+      "bmad-agent-architect": { "thinking": "high" }
+    }
+  }
 }
