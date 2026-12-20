@@ -3,7 +3,7 @@ title: 'Загружать комментарии и обратные связи
 type: bugfix
 ticket: 1
 created: '2026-12-19'
-status: built
+status: done
 baseline_revision: '09f87fbd3a2bf43fd09dd7e6ab3750863b73853e'
 route: oneshot
 route_source: pinned

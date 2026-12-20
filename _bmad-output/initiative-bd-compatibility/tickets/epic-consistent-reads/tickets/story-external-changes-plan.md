@@ -3,7 +3,7 @@ title: 'Обновлять данные встроенного Dolt без об�
 type: bugfix
 ticket: 5
 created: '2026-12-19'
-status: built
+status: done
 baseline_revision: 'dac5a8f5c26290dedadb3e8d5996ddce92fdac66'
 route: oneshot
 route_source: pinned

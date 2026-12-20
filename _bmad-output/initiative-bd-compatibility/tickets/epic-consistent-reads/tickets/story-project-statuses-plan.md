@@ -3,7 +3,7 @@ title: 'Согласовать статусы проекта, фильтры и 
 type: bugfix
 ticket: 3
 created: '2026-12-19'
-status: built
+status: done
 baseline_revision: '4aaca655201eac5e310b751cfc9707280b0e6d0f'
 route: oneshot
 route_source: pinned

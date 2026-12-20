@@ -144,11 +144,7 @@ The app **auto-detects** which CLI is installed. You can switch between `br` and
 
 ### Also supported: `bd` (Go)
 
-[**bd**](https://github.com/steveyegge/beads) (`bd`) is fully supported across versions. The app auto-detects the installed bd version and adapts its behavior accordingly:
-
-- **bd 0.57+**: self-managing Dolt server — starts automatically on first command, no manual setup needed
-- **bd 1.0.x**: all review-chain statuses (`inreview`, `simplified`, `reviewed`, `accepted`) and custom statuses are now rendered correctly
-- **bd 0.49.x**: the last stable Go version with embedded Dolt, still supported as a fallback
+The app detects the installed [Beads CLI](https://github.com/steveyegge/beads) (`bd`) version and adapts its behavior accordingly. Compatibility testing targets the locally installed version and the latest stable release. Older versions may work but are not actively tested.
 
 ```bash
 # Install bd (check the repo for the latest method)

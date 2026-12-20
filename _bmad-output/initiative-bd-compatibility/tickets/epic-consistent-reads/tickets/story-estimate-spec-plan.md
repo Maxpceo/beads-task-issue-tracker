@@ -3,7 +3,7 @@ title: 'Сохранять оценку времени и идентификат
 type: bugfix
 ticket: 2
 created: '2026-12-19'
-status: built
+status: done
 baseline_revision: 'eaf5ad28e5534dafb7d9abad4fe6ab91361c1e0f'
 route: oneshot
 route_source: pinned

@@ -1,5 +1,6 @@
 ---
 type: epic
+status: done
 title: "Совместимость: согласовать карточки и дашборд с bd 1.3.4 и 1.4.0"
 parent: initiative-bd-compatibility
 covers: ["CAP-2"]
@@ -63,5 +64,7 @@ Beads: `beads-task-issue-tracker-q5oo`. Этап 2 после надёжност
 [Инициатива](../../initiative-bd-compatibility.md) · [Решения](../../architecture.md) · [Проверки](../../../test-artifacts/test-design/test-design-bd-compatibility.md)
 
 ## Notes
+
+- Decision: 21.12.2026 YEKT. Эпик принят Максимом после общего регрессионного ревью и исправлений f0b2ebb. Подтверждения и ограничения — в Beads q5oo. Новая политика версий не меняет исторические результаты.
 
 - Decision: 19.12.2026. 2.4 проверяется после 2.3 из-за фильтров и категорий дашборда. Источник готовности — сам bd, не локальный вывод из статусов. Весь этап ждёт приёмки 1.

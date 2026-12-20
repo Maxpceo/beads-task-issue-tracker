@@ -12,7 +12,7 @@ Tauri v2 backend: IPC commands, bd CLI bridge, logging, Dolt sync. Frontend live
 
 - Never assume all projects use Dolt — check `project_uses_dolt()` before skipping legacy paths
 - Use version-gated helpers in `src-tauri/src/lib.rs` for any feature that depends on a specific bd version
-- When adding new version-gated behavior, ensure both `major == 0` and `major >= 1` paths are covered
+- Validate version-dependent behavior against the target CLI versions defined in [AGENTS.md](../AGENTS.md).
 
 ## Logging
 

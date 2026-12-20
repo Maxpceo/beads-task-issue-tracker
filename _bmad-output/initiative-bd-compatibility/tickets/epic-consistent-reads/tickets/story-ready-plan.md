@@ -3,7 +3,7 @@ title: 'Согласовать «Готово к работе» с bd ready'
 type: bugfix
 ticket: 4
 created: '2026-12-19'
-status: built
+status: done
 baseline_revision: 'fb19f22f5ad0047e8ab6dfe5db95a742612ff3d6'
 route: oneshot
 route_source: pinned
