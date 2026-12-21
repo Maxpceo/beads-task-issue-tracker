@@ -1,0 +1,252 @@
+diff --git a/app/components/DemoMetaFilter.vue b/app/components/DemoMetaFilter.vue
+new file mode 100644
+index 0000000..eb89df6
+--- /dev/null
++++ b/app/components/DemoMetaFilter.vue
+@@ -0,0 +1,62 @@
++<script setup lang="ts">
++import { Braces, X, Plus, Trash2 } from 'lucide-vue-next'
++import { Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription,DialogFooter } from '~/components/ui/dialog'
++import { Button } from '~/components/ui/button'
++import { Input } from '~/components/ui/input'
++const props=defineProps<{count:number}>()
++const rules=useState<any[]>('metaRules',()=>[])
++const lateOnly=useState('lateOnly',()=>false)
++const all=inject<any>('demoGateStore').issues
++const keys=computed(()=>Array.from(new Set<string>(all.value.flatMap(row=>Object.keys(row.demoMeta||{})))).sort())
++const open=ref(false),draft=ref<any[]>([])
++const available=(i:number)=>keys.value.filter(key=>!draft.value.some((q,n)=>n!==i&&q.key===key))
++const values=(key:string)=>Array.from(new Set(all.value.filter(row=>row.demoMeta&&Object.hasOwn(row.demoMeta,key)).map(row=>String(row.demoMeta[key])))).sort()
++function add(){draft.value.push({key:available(-1)[0],mode:'has',value:''})}
++function start(){draft.value=rules.value.map(q=>({...q}));if(!draft.value.length)add();open.value=true}
++const valid=computed(()=>draft.value.every(q=>q.mode==='has'||q.value.length>0))
++const found=computed(()=>all.value.filter(row=>demoMatch(row,draft.value)).length)
++function apply(){if(!valid.value)return;rules.value=draft.value.map(q=>({...q}));open.value=false}
++</script>
++<template>
++ <div class="flex flex-wrap gap-1.5 items-center text-xs" data-meta>
++  <Button data-open-meta variant="outline" size="sm" class="h-7 text-xs" @click="start"><Braces/>Метаданные</Button>
++  <button v-if="lateOnly" class="rounded bg-red-500/10 text-red-700 dark:text-red-300 px-2 py-1 inline-flex items-center gap-1" data-reset-late @click="lateOnly=false">Просрочено <X :size="12"/></button>
++  <div v-for="(q,i) in rules" :key="q.key" class="max-w-full inline-flex items-center bg-sky-500/10 rounded text-sky-700 dark:text-sky-300">
++    <button class="px-2 py-1 text-left break-all hover:underline" @click="start">{{q.mode==='has'?'Есть ':''}}<span class="font-mono">{{q.key}}{{q.mode==='eq'?' = '+q.value:''}}</span></button>
++    <button class="p-1.5" :aria-label="'Удалить условие '+q.key" data-remove-chip @click="rules.splice(i,1)"><X :size="12"/></button>
++  </div>
++  <span v-if="rules.length||lateOnly" class="ml-auto text-muted-foreground" role="status">Найдено: {{count}}</span>
++  <p v-if="(rules.length||lateOnly)&&!count" class="w-full text-muted-foreground">Совпадений нет. Измените условия или снимите один из фильтров.</p>
++  <Dialog v-model:open="open">
++   <DialogContent class="sm:max-w-xl max-h-[90vh] overflow-y-auto">
++    <DialogHeader>
++     <DialogTitle>Поиск по метаданным</DialogTitle>
++     <DialogDescription>Задача должна подходить под все условия. Значения сравниваются целиком, с учётом регистра.</DialogDescription>
++    </DialogHeader>
++    <div class="space-y-3">
++     <template v-for="(q,i) in draft" :key="i">
++      <div v-if="i" class="text-xs flex gap-2 items-center text-muted-foreground"><span class="h-px bg-border flex-1"></span>И<span class="h-px bg-border flex-1"></span></div>
++      <div class="rounded-lg p-3 border space-y-3 bg-muted/20" data-rule>
++       <div class="flex gap-2 items-end">
++        <label class="flex-1 min-w-0 text-xs text-muted-foreground">Поле<select data-key v-model="q.key" @change="q.value=''" class="block w-full mt-1.5 font-mono border border-input rounded-md bg-background text-foreground h-9 px-2 text-sm"><option v-for="k in available(i)" :key="k">{{k}}</option></select></label>
++        <label class="flex-1 min-w-0 text-xs text-muted-foreground">Условие<select data-mode v-model="q.mode" class="block w-full mt-1.5 border border-input rounded-md bg-background text-foreground h-9 px-2 text-sm"><option value="has">Поле есть</option><option value="eq">Равно</option></select></label>
++        <Button size="icon" variant="ghost" data-remove-rule :aria-label="'Удалить условие '+(i+1)" @click="draft.splice(i,1)"><Trash2/></Button>
++       </div>
++       <template v-if="q.mode==='eq'">
++        <label class="block text-xs text-muted-foreground">Значение<Input class="mt-1.5 font-mono text-foreground" v-model="q.value" data-value placeholder="Введите или выберите ниже"/></label>
++        <div class="flex flex-wrap gap-1.5"><button v-for="v in values(q.key)" :key="v" :aria-pressed="q.value===v" :data-val="v" class="rounded px-2 py-1 border font-mono text-xs break-all hover:bg-muted" :class="q.value===v?'border-primary bg-primary/10':'border-border'" @click="q.value=v">{{v}}</button></div>
++       </template>
++      </div>
++     </template>
++     <Button v-if="draft.length<keys.length" variant="outline" size="sm" data-add @click="add"><Plus/>Добавить условие</Button>
++    </div>
++    <p class="text-sm text-muted-foreground" role="status">{{!valid?'Укажите значение.':found?`До остальных фильтров: ${found} из ${all.length} задач.`:'Нет совпадений. Проверьте значение и регистр.'}}</p>
++    <DialogFooter class="flex-wrap gap-2">
++     <Button variant="ghost" class="mr-auto" @click="draft=[]">Сбросить условия</Button>
++     <Button variant="outline" @click="open=false">Отмена</Button>
++     <Button data-apply :disabled="!valid" @click="apply">Применить</Button>
++    </DialogFooter>
++   </DialogContent>
++  </Dialog>
++ </div>
++</template>
+diff --git a/app/components/DemoMetaHint.vue b/app/components/DemoMetaHint.vue
+new file mode 100644
+index 0000000..26ada5a
+--- /dev/null
++++ b/app/components/DemoMetaHint.vue
+@@ -0,0 +1,9 @@
++<script setup lang="ts">
++defineProps<{row:any}>()
++const rules=useState<any[]>('metaRules',()=>[])
++</script>
++<template>
++ <div v-if="rules.length&&row.demoMeta" class="flex flex-wrap gap-x-2 gap-y-0.5 mt-1 text-[11px] [overflow-wrap:anywhere] font-mono">
++  <span v-for="r in rules" :key="r.key" class="text-muted-foreground">{{r.key}}=<span class="text-sky-700 dark:text-sky-300">{{row.demoMeta[r.key]}}</span></span>
++ </div>
++</template>
+\ No newline at end of file
+diff --git a/app/components/issues/IssueListPanel.vue b/app/components/issues/IssueListPanel.vue
+index 22c097b..e1d7090 100644
+--- a/app/components/issues/IssueListPanel.vue
++++ b/app/components/issues/IssueListPanel.vue
+@@ -54,6 +54,8 @@ const emit = defineEmits<{
+ const handleSort = (field: string | null, direction: 'asc' | 'desc') => {
+   emit('sort', field, direction)
+ }
++const demoMetaRules=useState<any[]>('metaRules',()=>[])
++const lateOnly=useState('lateOnly',()=>false)
+ </script>
+ 
+ <template>
+@@ -100,8 +102,9 @@ const handleSort = (field: string | null, direction: 'asc' | 'desc') => {
+       @remove-priority="emit('toggle-priority', $event)"
+       @remove-label="emit('remove-label', $event)"
+       @remove-assignee="emit('toggle-assignee', $event)"
+-      @clear-all="emit('clear-filters')"
++      @clear-all="demoMetaRules=[];lateOnly=false;emit('clear-filters')"
+     />
++    <DemoMetaFilter :count="issues.length" />
+   </div>
+ 
+   <div class="flex-1 overflow-auto p-4">
+diff --git a/app/components/issues/IssueTable.vue b/app/components/issues/IssueTable.vue
+index e11d140..14c78f8 100644
+--- a/app/components/issues/IssueTable.vue
++++ b/app/components/issues/IssueTable.vue
+@@ -862,6 +862,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
+ 
+                   <template v-else-if="col.id === 'title'">
+                     <span class="text-xs font-medium [overflow-wrap:anywhere]" :class="titleClass" :title="issue.title">{{ issue.title }}</span>
++                <DemoMetaHint :row="issue"/>
+                 <DemoSchedule v-if="issue.due || issue.status==='deferred'" :row="issue" compact />
+                 <DemoGates v-if="issue.gates" :row="issue" compact />
+                   </template>
+@@ -969,6 +970,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
+ 
+               <template v-else-if="col.id === 'title'">
+                 <span class="text-xs font-medium [overflow-wrap:anywhere]" :class="titleClass" :title="issue.title">{{ issue.title }}</span>
++                <DemoMetaHint :row="issue"/>
+                 <DemoSchedule v-if="issue.due || issue.status==='deferred'" :row="issue" compact />
+                 <DemoGates v-if="issue.gates" :row="issue" compact />
+               </template>
+diff --git a/app/composables/useIssues.ts b/app/composables/useIssues.ts
+index c3b0472..6bdceba 100644
+--- a/app/composables/useIssues.ts
++++ b/app/composables/useIssues.ts
+@@ -520,11 +520,13 @@ export function useIssues() {
+   }
+ 
+   const showingReady = computed(() => readyOnly.value && !filters.value.search?.trim())
++  const metaRules=useState<any[]>('metaRules',()=>[])
++  const lateOnly=useState('lateOnly',()=>false)
+   const filteredIssues = computed(() =>
+     filterIssuesPure(
+       issues.value, filters.value, exclusions.value, workflowStatuses.value,
+       showingReady.value ? dashboard.readyIssues.value : undefined,
+-    )
++    ).filter(row=>(!lateOnly.value||demoLate(row)) && demoMatch(row, metaRules.value))
+   )
+ 
+   // Computed for sorted issues (default: updatedAt DESC, null = no sort)
+diff --git a/app/pages/index.vue b/app/pages/index.vue
+index 558495e..e80afb0 100644
+--- a/app/pages/index.vue
++++ b/app/pages/index.vue
+@@ -309,6 +309,24 @@ const { start: startPolling, stop: stopPolling } = useAdaptivePolling(
+ 
+ const historyTab = useState('history-tab',()=>0)
+ const summary=useState('summary',()=>true)
++const metaRules=useState<any[]>('metaRules',()=>[])
++const lateOnly=useState('lateOnly',()=>false)
++const overdueCount=computed(()=>issues.value.filter(demoLate).length)
++function showLate(){
++ const enable=!lateOnly.value
++ metaRules.value=[]
++ dateExample('m43')
++ lateOnly.value=enable
++}
++function demoSearch(n:number){
++ dateExample(n===2?'m44':'m41')
++ lateOnly.value=false
++ metaRules.value=n===0?[]:n===1?[{key:'worktree',mode:'has',value:''}]:[{key:'base_branch',mode:'eq',value:'main'},{key:'stage',mode:'eq',value:'review'}]
++}
++watch(filteredIssues,rows=>{
++ if(!metaRules.value.length&&!lateOnly.value)return
++ if(!rows.some(i=>i.id===selectedIssue.value?.id)) selectIssue(rows[0]??null)
++})
+ const cards=[
+  {id:'bt-g01',title:'Опубликовать обновление',description:'Открыть доступ к новой версии после согласования и окончания окна ожидания.', gates:[
+  {id:'bt-g11',type:'human',label:'Подтверждение человека',why:'Максим должен согласовать текст релиза.'},
+@@ -382,11 +400,26 @@ onMounted(async () => {
+   dateRow('m41',{due:'2026-12-22T16:30'},39)
+   dateRow('m51',{status:'deferred'},38)
+   dateRow('m43',{due:'2026-12-20T19:00'},37)
++  const meta={
++    m41:{worktree:'/demo/filters',branch:'feature/filters',base_branch:'main',stage:'build'},
++    m42:{stage:'verified'},m43:{branch:'fix/links',base_branch:'main',worktree:'/demo/links',stage:'review'},
++    m44:{branch:'fix/ready',base_branch:'main',worktree:'/demo/ready',stage:'review'},
++    m45:{stage:'review',base_branch:'docs',branch:'docs/api'},
++    m46:{stage:'build',base_branch:'next',branch:'feature/filters-v2',worktree:'/demo/filters-v2'},
++    m47:{stage:'review',base_branch:'next',branch:'feature/search',worktree:'/demo/search'},
++    m49:{stage:'review',base_branch:'main',branch:'i18n/ru'},
++    m50:{stage:'verified',base_branch:'main',branch:'export/check'}
++  }
++  for(const row of issues.value){
++    const data=meta[row.id.slice(3)]
++    if(data){row.metadata=JSON.stringify(data);row.demoMeta=data}
++  }
++  metaRules.value=[{key:'worktree',mode:'has',value:''}]
+   setAllFilters()
+   syncGates()
+   isLoading.value=false
+   isLeftSidebarOpen.value=true
+-  selectIssue(issues.value.find(x=>x.id==='bt-m50')!)
++  selectIssue(issues.value.find(x=>x.id==='bt-m41')!)
+   isRightSidebarOpen.value=true
+   return
+   // [perf:app_boot] Mark the moment onMounted fires so we can attribute cold-open latency
+@@ -1020,7 +1053,7 @@ watch([beadsPath, () => filters.value.status, readyError], () => {
+ }, { deep: true, flush: 'sync' })
+ 
+ const activeKpiFilter = computed<KpiFilter | null>(() =>
+-  showingReady.value ? 'ready' : resolveKpiFilter({
++  lateOnly.value ? null : showingReady.value ? 'ready' : resolveKpiFilter({
+     selected: filters.value.status,
+     workflowStatuses: workflowStatuses.value,
+     allStatuses: allStatuses.value,
+@@ -1029,6 +1062,8 @@ const activeKpiFilter = computed<KpiFilter | null>(() =>
+ )
+ 
+ const handleKpiClick = (kpi: KpiFilter) => {
++  lateOnly.value=false
++  if(kpi==='total')metaRules.value=[]
+   if (kpi === 'workflow') {
+     setStatusFilter([...workflowStatuses.value])
+   } else if (kpi === 'total') {
+@@ -1054,8 +1089,8 @@ const handleKpiClick = (kpi: KpiFilter) => {
+ 
+ <template>
+   <div class="fixed inset-x-0 top-0 h-10 flex justify-center items-center gap-3 bg-muted text-xs text-foreground border-b border-border">
+-    <span class="text-muted-foreground">Демо · 21 дек 2026, 15:42 YEKT</span>
+-    <button v-for="([id,label]) in [['m50','Срок сегодня'],['m49','Отложена и просрочена'],['m41','В работе'],['m51','Без даты']]" :data-example="id" :aria-pressed="selectedIssue?.id==='bt-'+id" class="rounded-md px-2 py-1 hover:underline" :class="selectedIssue?.id==='bt-'+id?'bg-primary text-primary-foreground':'hover:bg-background'" @click="dateExample(id)">{{label}}</button>
++    <span class="text-muted-foreground">Демо · Поиск по метаданным</span>
++    <button v-for="(label,i) in ['Все задачи','Есть worktree','main + review']" :data-preset="i" class="rounded-md border px-2 py-1 hover:bg-background" @click="demoSearch(i)">{{label}}</button>
+     <button class="border rounded-md px-3 py-1 hover:bg-background" @click="resetDemo">Начать заново</button>
+   </div>
+   <div class="fixed inset-x-0 bottom-0 top-10 grid grid-rows-[1fr_auto] bg-background">
+@@ -1137,6 +1172,7 @@ const handleKpiClick = (kpi: KpiFilter) => {
+                   <KpiCard :title="t('dashboard.kpi.blocked')" :value="stats.blocked" color="var(--color-status-blocked)" :active="activeKpiFilter === 'blocked'" :tooltip="t('dashboard.kpi.tooltip.blocked')" @click="handleKpiClick('blocked')" />
+                   <KpiCard :title="t('dashboard.kpi.deferred')" :value="stats.deferred" color="var(--color-status-deferred)" :active="activeKpiFilter === 'deferred'" :tooltip="t('dashboard.kpi.tooltip.deferred')" @click="handleKpiClick('deferred')" />
+                   <KpiCard :title="t('dashboard.kpi.done')" :value="stats.closed" color="var(--color-status-closed)" :active="activeKpiFilter === 'done'" :tooltip="t('dashboard.kpi.tooltip.done')" @click="handleKpiClick('done')" />
++                  <KpiCard title="Просрочено" :value="overdueCount" color="var(--color-status-blocked)" :active="lateOnly" tooltip="Незакрытые задачи с прошедшим сроком, включая отложенные" @click="showLate" />
+                   <KpiCard :title="t('dashboard.kpi.all')" :value="stats.total" :active="activeKpiFilter === 'total'" :tooltip="t('dashboard.kpi.tooltip.all')" @click="handleKpiClick('total')" />
+                 </div>
+               </TooltipProvider>
+diff --git a/app/utils/demoMatch.ts b/app/utils/demoMatch.ts
+new file mode 100644
+index 0000000..1d8c47e
+--- /dev/null
++++ b/app/utils/demoMatch.ts
+@@ -0,0 +1,4 @@
++export const demoLate=(row:any)=>!!row.due&&row.due<'2026-12-21T15:42'&&row.status!=='closed'
++export function demoMatch(row:any,rules:any[]){
++ return rules.every(r=>row.demoMeta && Object.hasOwn(row.demoMeta,r.key) && (r.mode==='has'||String(row.demoMeta[r.key])===r.value))
++}
+\ No newline at end of file

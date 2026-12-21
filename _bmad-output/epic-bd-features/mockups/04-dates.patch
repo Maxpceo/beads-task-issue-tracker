@@ -1,0 +1,179 @@
+diff --git a/app/components/DemoSchedule.vue b/app/components/DemoSchedule.vue
+new file mode 100644
+index 0000000..2b9c7d4
+--- /dev/null
++++ b/app/components/DemoSchedule.vue
+@@ -0,0 +1,89 @@
++<script setup lang="ts">
++import { CalendarClock, CalendarDays, ClockAlert, AlarmClockOff, Pencil, AlarmClock, Undo2, AlertTriangle } from 'lucide-vue-next'
++import { Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription,DialogFooter } from '~/components/ui/dialog'
++import { Button } from '~/components/ui/button'
++const props=defineProps<{row:any,compact?:boolean}>()
++const store=inject<any>('demoGateStore')
++const now='2026-12-21T15:42'
++const short=(v:string)=>{
++ if(!v)return 'Без даты'
++ const [day,hours]=v.split('T')
++ const date=day==='2026-12-21'?'Сегодня':day==='2026-12-22'?'Завтра':new Date(v+':00+05:00').toLocaleDateString('ru-RU',{day:'numeric',month:'short',year:v.startsWith('2026')?undefined:'numeric',timeZone:'Asia/Yekaterinburg'})
++ return `${date}, ${hours}`
++}
++const mode=ref(''),day=ref(''),clock=ref(''),noDate=ref(false),notice=ref('')
++const delayed=computed(()=>props.row.status==='deferred')
++const late=computed(()=>props.row.status!=='closed'&&!!props.row.due&&props.row.due<now)
++const active=computed(()=>props.row.status==='in_progress')
++const chosen=computed(()=>day.value&&clock.value?day.value+'T'+clock.value:'')
++const form=computed(()=>mode.value==='due'||mode.value==='defer')
++const valid=computed(()=>!form.value||noDate.value||!!chosen.value&&(mode.value==='due'||chosen.value>now))
++const conflict=computed(()=>{const due=mode.value==='due'?chosen.value:props.row.due;const resume=mode.value==='defer'?chosen.value:props.row.resumeAt;return form.value&&!noDate.value&&due&&resume&&resume>=due})
++function quick(v:string){[day.value,clock.value]=v.split('T');noDate.value=false}
++function start(m:string){notice.value='';mode.value=m;quick(m==='due'?props.row.due||'2026-12-21T18:00':props.row.resumeAt||'2026-12-22T09:00');noDate.value=m==='defer'&&delayed.value&&!props.row.resumeAt}
++function save(){
++ if(!valid.value)return
++ const r=props.row
++ if(mode.value==='due'){r.due=chosen.value;notice.value='Срок обновлён. Статус не изменился.'}
++ else if(mode.value==='clear'){r.due=null;notice.value='Срок снят.'}
++ else if(mode.value==='defer'){
++  r.status='deferred';r.resumeAt=noDate.value?null:chosen.value;r.signal=null;r.end=null;r.expired=false
++  notice.value='Задача отложена и не входит в Ready.'
++ }else if(mode.value==='return'){
++  r.status='open';r.resumeAt=null;notice.value=r.blockedBy?.length?'Статус open. Другие условия по-прежнему блокируют задачу.':'Задача вернулась в open и доступна в Ready.'
++ }
++ store.syncGates();mode.value=''
++}
++</script>
++<template>
++ <div v-if="compact" class="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] leading-4">
++  <span v-if="row.due" class="inline-flex items-center gap-1" :class="late?'text-red-700 dark:text-red-300':'text-muted-foreground'"><component :is="late?ClockAlert:CalendarDays" :size="12"/>{{late?'Просрочено · ':''}}{{short(row.due)}}</span>
++  <span v-if="delayed" class="inline-flex items-center gap-1 text-violet-700 dark:text-violet-300"><AlarmClock :size="12"/>{{row.resumeAt?'Возврат · '+short(row.resumeAt):'Без даты возврата'}}</span>
++ </div>
++ <section v-else class="text-xs space-y-2" data-schedule>
++  <div class="flex items-center justify-between"><h4 class="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">Сроки</h4><span class="text-[11px] text-muted-foreground">YEKT · UTC+5</span></div>
++  <div class="rounded-md border bg-muted/20 divide-y divide-border">
++   <div class="flex gap-2.5 items-center px-3 py-2"><component :is="late?ClockAlert:CalendarClock" :size="16" :class="late?'text-red-700 dark:text-red-300':'text-muted-foreground'"/>
++    <div class="flex-1"><div class="text-[11px] text-muted-foreground">Срок выполнения</div><div class="font-medium" :class="late?'text-red-700 dark:text-red-300':''">{{late?'Просрочено · ':''}}{{row.due?short(row.due):'Не задан'}}</div></div>
++    <Button size="sm" variant="outline" class="text-xs h-7" data-due @click="start('due')">{{row.due?'Изменить':'Задать срок'}}</Button>
++   </div>
++   <div class="flex gap-2.5 items-center px-3 py-2"><AlarmClock :size="16" :class="delayed?'text-violet-700 dark:text-violet-300':'text-muted-foreground'"/>
++    <div class="flex-1"><div class="text-[11px] text-muted-foreground">Возврат к работе</div><div class="font-medium">{{delayed?(row.resumeAt?short(row.resumeAt):'Только вручную'):'Не отложена'}}</div></div>
++    <button v-if="delayed" data-return class="hover:underline text-sky-700 dark:text-sky-300 py-1" @click="start('return')">Вернуть сейчас</button>
++    <Button size="sm" variant="outline" class="text-xs h-7" data-defer @click="start('defer')">{{delayed?'Изменить':'Отложить'}}</Button>
++   </div>
++  </div>
++  <p v-if="delayed&&row.resumeAt&&row.due&&row.resumeAt>=row.due" class="text-amber-700 dark:text-amber-300">Возврат запланирован не раньше срока выполнения.</p>
++  <p v-if="notice" role="status" class="text-muted-foreground">{{notice}}</p>
++  <Dialog :open="!!mode" @update:open="v=>{if(!v)mode=''}">
++   <DialogContent v-if="mode" class="sm:max-w-md max-h-[90vh] overflow-auto">
++    <DialogHeader>
++     <DialogTitle>{{mode==='due'?'Срок выполнения':mode==='clear'?'Снять срок выполнения?':mode==='return'?'Вернуть задачу сейчас?':delayed?'Изменить дату возврата':'Отложить задачу'}}</DialogTitle>
++     <DialogDescription>{{row.id}} · {{row.title}}</DialogDescription>
++    </DialogHeader>
++    <template v-if="form">
++     <p class="text-sm">{{mode==='due'?'К какому моменту нужно закончить работу?':'Когда вернуть задачу в open? До возврата она не появится в Ready.'}}</p>
++     <div class="flex flex-wrap gap-1.5">
++      <button v-for="(v,i) in ['2026-12-21T18:00','2026-12-22T09:00','2026-12-28T09:00']" :key="v" :data-quick="i" :aria-pressed="chosen===v&&!noDate" class="text-xs rounded-md px-2.5 py-2 border hover:bg-muted" :class="chosen===v&&!noDate?'border-primary bg-primary/10':''" @click="quick(v)">{{['Сегодня, 18:00','Завтра, 09:00','Через неделю'][i]}}</button>
++     </div>
++     <div class="grid grid-cols-[1.4fr_1fr] gap-3 text-xs">
++      <label class="grid gap-1.5">Дата<input type="date" data-day v-model="day" :disabled="noDate" class="rounded-md border px-3 py-2 text-sm bg-background dark:[color-scheme:dark] disabled:opacity-40 min-w-0"/></label>
++      <label class="grid gap-1.5">Время · YEKT<input type="time" data-clock v-model="clock" :disabled="noDate" class="rounded-md border px-3 py-2 text-sm bg-background dark:[color-scheme:dark] disabled:opacity-40 min-w-0"/></label>
++     </div>
++     <label v-if="mode==='defer'" class="flex items-center gap-2 text-sm"><input data-indef type="checkbox" v-model="noDate" class="size-4"/>Без даты — вернуть вручную</label>
++     <p v-if="!valid" role="alert" class="text-sm text-red-700 dark:text-red-300">{{!chosen?'Укажите дату и время.':'Дата возврата должна быть в будущем.'}}</p>
++     <p v-else-if="conflict" class="text-sm text-amber-700 dark:text-amber-300">Возврат не раньше срока выполнения. Задача может оказаться просроченной.</p>
++     <p v-else-if="mode==='due' && chosen<now" class="text-sm text-amber-700 dark:text-amber-300">Эта дата уже прошла. Задача будет отмечена как просроченная.</p>
++     <p v-if="mode==='defer'&&active" data-warning class="text-sm p-3 rounded-md bg-amber-500/10 flex gap-2"><AlertTriangle :size="17" class="shrink-0"/>Задача в работе. При откладывании bd снимет захват, но сохранит исполнителя. После возврата статус будет open, не in_progress.</p>
++     <p class="text-xs text-muted-foreground">{{mode==='due'?'Изменение срока не меняет готовность задачи.':row.due?'Срок выполнения сохранится: '+short(row.due)+'.':'Срок выполнения не задан.'}}</p>
++    </template>
++    <p v-else class="text-sm">{{mode==='clear'?'Срок «'+short(row.due)+'» будет удалён. Статус и дата возврата не изменятся.':'Статус изменится на open. Задача попадёт в Ready, если нет других ограничений. Дедлайн не изменится.'}}</p>
++    <DialogFooter class="gap-2 flex-wrap">
++     <Button v-if="mode==='due'&&row.due" variant="ghost" data-clear class="mr-auto text-red-700 dark:text-red-300" @click="mode='clear'">Снять срок…</Button>
++     <Button variant="outline" data-cancel @click="mode=''">Отмена</Button>
++     <Button data-save :disabled="!valid" :variant="mode==='clear'?'destructive':'default'" @click="save">{{mode==='clear'?'Снять срок':mode==='return'?'Вернуть сейчас':mode==='defer'&&active?'Отложить и снять захват':mode==='defer'&&!delayed?'Отложить':'Сохранить'}}</Button>
++    </DialogFooter>
++   </DialogContent>
++  </Dialog>
++ </section>
++</template>
+diff --git a/app/components/details/IssuePreview.vue b/app/components/details/IssuePreview.vue
+index d34a72b..165e4c4 100644
+--- a/app/components/details/IssuePreview.vue
++++ b/app/components/details/IssuePreview.vue
+@@ -372,6 +372,7 @@ watch(()=>props.issue.id,id=>{demoTab.value=id==='bt-m42'?1:0},{immediate:true})
+     </div>
+     <DemoHistory v-if="demoTab!==0 && issue.id==='bt-m42'" :tab="demoTab" :issue="issue" />
+     <template v-else>
++    <DemoSchedule :key="'dates'+issue.id" :row="issue" />
+     <DemoGates :key="issue.id" :row="issue" />
+     <!-- Attachments Section (images from externalRef) -->
+     <div>
+diff --git a/app/components/issues/IssueTable.vue b/app/components/issues/IssueTable.vue
+index ba39167..e11d140 100644
+--- a/app/components/issues/IssueTable.vue
++++ b/app/components/issues/IssueTable.vue
+@@ -862,6 +862,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
+ 
+                   <template v-else-if="col.id === 'title'">
+                     <span class="text-xs font-medium [overflow-wrap:anywhere]" :class="titleClass" :title="issue.title">{{ issue.title }}</span>
++                <DemoSchedule v-if="issue.due || issue.status==='deferred'" :row="issue" compact />
+                 <DemoGates v-if="issue.gates" :row="issue" compact />
+                   </template>
+ 
+@@ -968,6 +969,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
+ 
+               <template v-else-if="col.id === 'title'">
+                 <span class="text-xs font-medium [overflow-wrap:anywhere]" :class="titleClass" :title="issue.title">{{ issue.title }}</span>
++                <DemoSchedule v-if="issue.due || issue.status==='deferred'" :row="issue" compact />
+                 <DemoGates v-if="issue.gates" :row="issue" compact />
+               </template>
+ 
+diff --git a/app/pages/index.vue b/app/pages/index.vue
+index 9b912b1..558495e 100644
+--- a/app/pages/index.vue
++++ b/app/pages/index.vue
+@@ -328,6 +328,14 @@ function syncGates(){
+ let serial=15
+ provide('demoGateStore',{issues,syncGates,next:()=> 'bt-g'+(++serial)})
+ function resetDemo(){window.location.reload()}
++function dateExample(id:string){
++ demoFilter.value=''
++ filters.value.assignee=[]
++ readyOnly.value=false
++ setAllFilters()
++ const task=issues.value.find(x=>x.id==='bt-'+id)
++ if(task) handleSelectIssue(task)
++}
+ const agents=useState<any[]>('agents',()=>[])
+ const holder=useState('slot-demo',()=> '019b65ec-4417-7e55-a628-2848ba0544c9')
+ const demoFilter=useState('demo-filter',()=> '')
+@@ -365,10 +373,20 @@ onMounted(async () => {
+   })
+   agents.value=issues.value
+   issues.value.unshift(...cards.map((card,i)=>({...card,blockedBy:card.gates.map(g=>g.id),status:'open',priority:0,type:'task',labels:[],createdAt:now,updatedAt:now})) as any)
++  function dateRow(id:string,data:any,minute:number){
++    const row=issues.value.find(x=>x.id==='bt-'+id)!
++    Object.assign(row,data,{updatedAt:'2026-12-21T15:'+minute+':00+05:00'})
++  }
++  dateRow('m50',{due:'2026-12-21T18:00',description:'Проверить выгрузку задач перед отправкой отчёта.'},41)
++  dateRow('m49',{due:'2026-12-21T12:00',resumeAt:'2026-12-22T09:00',status:'deferred'},40)
++  dateRow('m41',{due:'2026-12-22T16:30'},39)
++  dateRow('m51',{status:'deferred'},38)
++  dateRow('m43',{due:'2026-12-20T19:00'},37)
++  setAllFilters()
+   syncGates()
+   isLoading.value=false
+   isLeftSidebarOpen.value=true
+-  selectIssue(issues.value.find(x=>x.id==='bt-m42')!)
++  selectIssue(issues.value.find(x=>x.id==='bt-m50')!)
+   isRightSidebarOpen.value=true
+   return
+   // [perf:app_boot] Mark the moment onMounted fires so we can attribute cold-open latency
+@@ -1036,8 +1054,8 @@ const handleKpiClick = (kpi: KpiFilter) => {
+ 
+ <template>
+   <div class="fixed inset-x-0 top-0 h-10 flex justify-center items-center gap-3 bg-muted text-xs text-foreground border-b border-border">
+-    <span class="text-muted-foreground">История · демоданные bd 1.4.0 · пример m42</span>
+-    <button class="border rounded-md px-3 py-1 hover:bg-background" @click="handleSelectIssue(issues.find(x=>x.id==='bt-m42'))">Открыть m42</button>
++    <span class="text-muted-foreground">Демо · 21 дек 2026, 15:42 YEKT</span>
++    <button v-for="([id,label]) in [['m50','Срок сегодня'],['m49','Отложена и просрочена'],['m41','В работе'],['m51','Без даты']]" :data-example="id" :aria-pressed="selectedIssue?.id==='bt-'+id" class="rounded-md px-2 py-1 hover:underline" :class="selectedIssue?.id==='bt-'+id?'bg-primary text-primary-foreground':'hover:bg-background'" @click="dateExample(id)">{{label}}</button>
+     <button class="border rounded-md px-3 py-1 hover:bg-background" @click="resetDemo">Начать заново</button>
+   </div>
+   <div class="fixed inset-x-0 bottom-0 top-10 grid grid-rows-[1fr_auto] bg-background">

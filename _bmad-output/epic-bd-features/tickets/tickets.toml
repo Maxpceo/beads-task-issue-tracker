@@ -1,0 +1,74 @@
+[[entry]]
+id = 1
+type = "story"
+title = "Видеть исполнителей, сроки захватов и владельца Merge Slot"
+description = "Сейчас видны назначения, но не срок захвата и владелец слота. Пользователь находит задачи исполнителя и проверяет состояние конкретного захвата без изменения bd."
+verify = "До первой правки приложения снять исходные показатели Tauri по P0. Без воспроизводимой базы сравнения остановиться и сообщить Максиму. Два UUID с одинаковым началом, имя и пустое назначение: сверить группировку, счётчики, копирование и сброс. Один UUID с двумя разными сроками — не обобщать просрочку на всю сессию. Сверить список и карточку до и после внешнего изменения; отдельно показать действующий, истёкший и отсутствующий захват. Слот свободен / занят / недоступен — три разных состояния. Чтение не создаёт слот. P1: сравнить опрос и фильтрацию с P0, включая проект без слота."
+covers = ["REQ-01","REQ-02","REQ-03","REQ-04","REQ-05","REQ-06","REQ-07","REQ-08"]
+invariants = ["INV-1","INV-2","INV-3","INV-4","INV-5"]
+context = ["_bmad-output/epic-bd-features/architecture.md","_bmad-output/epic-bd-features/test-plan.md","_bmad-output/epic-bd-features/mockups/README.md","_bmad-output/epic-bd-features/mockups/01-owners.png"]
+references = ["architecture — _bmad-output/epic-bd-features/architecture.md","verification — _bmad-output/epic-bd-features/test-plan.md","design — _bmad-output/epic-bd-features/mockups/README.md","design — _bmad-output/epic-bd-features/mockups/01-owners.png"]
+after = []
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Понимать и управлять ожиданиями Gate без скрытого закрытия"
+description = "Обычные зависимости и Ready уже работают. Пользователь видит причину ожидания и явно выбирает, что проверить или закрыть."
+verify = "На изолированной задаче добавить human с причиной и timer. Проверить обе строки, отдельную обычную зависимость и отсутствие задачи в Ready. Создать также gh:run, gh:pr, bead; сопоставить ID целей. Истёкший таймер остаётся открытым до применения. Обновление, предпросмотр и отмена не меняют ни одну карточку; изменение условий между проверками отражается при применении. Группа включает вторую задачу: показать охват до записи. Проверить отказ GitHub, частичный результат и повторное чтение Ready. Групповая команда не подтверждает human. Подтвердить только один human. Для автоматического Gate отмена и пробелы не закрывают его; после подтверждения проверить причину в bd. При отказе сохранить ввод. P2: сравнить фоновые вызовы, открытие карточки и время возврата в простой после проверки."
+covers = ["REQ-09","REQ-10","REQ-11","REQ-12","REQ-13","REQ-14","REQ-15","REQ-16","REQ-17","REQ-18"]
+invariants = ["INV-1","INV-2","INV-3","INV-4","INV-5"]
+context = ["_bmad-output/epic-bd-features/architecture.md","_bmad-output/epic-bd-features/test-plan.md","_bmad-output/epic-bd-features/mockups/README.md","_bmad-output/epic-bd-features/mockups/02-gates.png","_bmad-output/epic-bd-features/mockups/02-controls.png"]
+references = ["architecture — _bmad-output/epic-bd-features/architecture.md","verification — _bmad-output/epic-bd-features/test-plan.md","design — _bmad-output/epic-bd-features/mockups/README.md","design — _bmad-output/epic-bd-features/mockups/02-gates.png","design — _bmad-output/epic-bd-features/mockups/02-controls.png"]
+after = [1]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Различать изменения задачи, авторов и повторные назначения"
+description = "Локальные уведомления не заменяют историю bd. Пользователь сравнивает значения и видит, кто правил задачу и кому её передавали."
+verify = "Воспроизвести B → A → B, в промежутках менять заметки и метки, другой автор меняет приоритет. Получить 3 периода и 2 исполнителя; повторные снимки одного назначения не добавляют период. Сверить раскрытие «Было и стало» для нескольких полей с old_value/new_value. Отсутствие ключа в частичном обновлении не означает удаления. Показать комментарий один раз. Проверить пустую историю, ошибку и быструю смену задач; запоздалый ответ не попадает в чужую карточку. Проверить копирование UUID. P3: сравнить смену карточек и открытие длинной истории; без открытия вкладки не читать историю всего списка."
+covers = ["REQ-19","REQ-20","REQ-21","REQ-22","REQ-23","REQ-24","REQ-25"]
+invariants = ["INV-1","INV-2","INV-3","INV-4","INV-5"]
+context = ["_bmad-output/epic-bd-features/architecture.md","_bmad-output/epic-bd-features/test-plan.md","_bmad-output/epic-bd-features/mockups/README.md","_bmad-output/epic-bd-features/mockups/03-history.png"]
+references = ["architecture — _bmad-output/epic-bd-features/architecture.md","verification — _bmad-output/epic-bd-features/test-plan.md","design — _bmad-output/epic-bd-features/mockups/README.md","design — _bmad-output/epic-bd-features/mockups/03-history.png"]
+after = [2]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 4
+type = "story"
+title = "Управлять сроками, откладыванием и списком просроченных задач"
+description = "Статус deferred не показывает дату возврата. Пользователь независимо меняет срок и откладывание, отслеживает просрочку в таблице и на дашборде."
+verify = "Проверить быстрый выбор, явную дату и время, изменение и снятие, локальный пояс и перевод через полночь. Отложить с датой, перенести, убрать дату без возврата, затем вернуть вручную. Не принимать прошлую дату возврата. Проверить предупреждения: конфликт с дедлайном и потеря захвата in_progress. Отмена сохраняет захват. После возврата сверить assignee, статус и Ready, включая блокирующую зависимость. Внешним процессом установить, перенести в прошлое и снять срок при открытой карточке. Затем без записи пересечь дедлайн. Сверить ID списка и счётчик с bd list --overdue; включить отложенную, исключить закрытую. P4: сравнить простой, внешний опрос и переход по счётчику. Проверить отсутствие отдельного вызова или таймера на каждую строку."
+covers = ["REQ-26","REQ-27","REQ-28","REQ-29","REQ-30","REQ-31","REQ-32","REQ-33","REQ-34","REQ-35"]
+invariants = ["INV-1","INV-2","INV-3","INV-4","INV-5"]
+context = ["_bmad-output/epic-bd-features/architecture.md","_bmad-output/epic-bd-features/test-plan.md","_bmad-output/epic-bd-features/mockups/README.md","_bmad-output/epic-bd-features/mockups/04-dates.png"]
+references = ["architecture — _bmad-output/epic-bd-features/architecture.md","verification — _bmad-output/epic-bd-features/test-plan.md","design — _bmad-output/epic-bd-features/mockups/README.md","design — _bmad-output/epic-bd-features/mockups/04-dates.png"]
+after = [3]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 5
+type = "story"
+title = "Находить задачи по наличию и значениям полей metadata"
+description = "Карточка уже показывает metadata, но текстовый поиск не решает задачу отбора по полям. Пользователь комбинирует точные условия без ввода CLI-команд."
+verify = "Сравнить с bd list и bd search на одинаковой выборке. Проверить worktree, base_branch=main И stage=review, feature/a против feature/abc и FEATURE/A, отсутствующий ключ и значения 2 / true. Сопоставить предварительное количество с результатом после стандартных фильтров, проверить совпавшие поля, снятие одного условия, общий сброс и пустой результат. Проверить смену проекта без утечки подсказок. Данные без metadata и устаревшие строки не ломают таблицу. Проверить внешний апдейт значения. Не требовать схемы Pi и путей к вложенным полям. P5: сравнить поиск и ввод условий, подтвердить отсутствие запросов при наборе. Выполнить итоговое сравнение P0 → P5 по всем пяти направлениям и сообщить результат до приёмки."
+covers = ["REQ-36","REQ-37","REQ-38","REQ-39","REQ-40","REQ-41","REQ-42"]
+invariants = ["INV-1","INV-2","INV-3","INV-4","INV-5"]
+context = ["_bmad-output/epic-bd-features/architecture.md","_bmad-output/epic-bd-features/test-plan.md","_bmad-output/epic-bd-features/mockups/README.md","_bmad-output/epic-bd-features/mockups/05-metadata.png"]
+references = ["architecture — _bmad-output/epic-bd-features/architecture.md","verification — _bmad-output/epic-bd-features/test-plan.md","design — _bmad-output/epic-bd-features/mockups/README.md","design — _bmad-output/epic-bd-features/mockups/05-metadata.png"]
+after = [4]
+hitl = false
+risk = "medium"
+refine = true

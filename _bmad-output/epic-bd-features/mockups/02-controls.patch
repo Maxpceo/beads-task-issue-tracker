@@ -1,0 +1,205 @@
+diff --git a/app/components/DemoGates.vue b/app/components/DemoGates.vue
+index 3e4f4d2..e03e06e 100644
+--- a/app/components/DemoGates.vue
++++ b/app/components/DemoGates.vue
+@@ -1,25 +1,111 @@
+ <script setup lang="ts">
+-import { CheckCircle2, Hourglass, UserRound, GitPullRequest, Timer, Workflow, Link2 } from 'lucide-vue-next'
++import { CheckCircle2, Hourglass, UserRound, GitPullRequest, Timer, Workflow, Link2, RefreshCw, Plus, AlertTriangle } from 'lucide-vue-next'
++import { Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription,DialogFooter } from '~/components/ui/dialog'
++import { Button } from '~/components/ui/button'
++import { Input } from '~/components/ui/input'
++import { Textarea } from '~/components/ui/textarea'
+ const props=defineProps<{row:any,compact?:boolean}>()
+-const icons={human:UserRound,timer:Timer,'gh:pr':GitPullRequest,'gh:run':Workflow,bead:Link2}
+-const pending=computed(()=>props.row.gates.filter(g=>!g.done))
+-const label=computed(()=>pending.value.map(g=>({human:'Согласование',timer:'Таймер','gh:pr':'Слияние PR #42','gh:run':'GitHub Actions №81429',bead:'Закрытие bt-m50'}[g.type])).join(' · '))
++const store=inject<any>('demoGateStore')
++const types=[
++ {id:'human',title:'Подтверждение человека',icon:UserRound,field:''},
++ {id:'timer',title:'Таймер',icon:Timer,field:'Длительность в минутах'},
++ {id:'gh:pr',title:'Слияние Pull Request',icon:GitPullRequest,field:'Номер Pull Request'},
++ {id:'gh:run',title:'GitHub Actions',icon:Workflow,field:'ID запуска'},
++ {id:'bead',title:'Закрытие задачи',icon:Link2,field:'ID задачи'}]
++const find=(id:string)=>types.find(t=>t.id===id)!
++const pending=computed(()=> (props.row.gates||[]).filter(g=>!g.done))
++const label=computed(()=>pending.value.map(g=>g.short||({'human':'Согласование','timer':'Таймер','gh:pr':'Слияние PR #42','gh:run':'GitHub Actions №81429','bead':'Закрытие bt-m50'}[g.type])).join(' · '))
++const action=ref(''), kind=ref('human'), reason=ref(''), value=ref(''), info=ref(''), target=ref<any>(null)
++const active=computed(()=>find(kind.value))
++const group=computed(()=>store.issues.value.flatMap(row=>(row.gates||[]).filter(g=>!g.done && g.type!=='human').map(g=>({row,g,met:g.id==='bt-g12'||g.type==='gh:run' && g.value==='81429'||g.id==='bt-g14'}))))
++const matches=computed(()=>group.value.filter(x=>x.met))
++const valid=computed(()=>kind.value==='human'?!!reason.value.trim():kind.value==='bead'?/^[^\s]+-[^\s]+$/.test(value.value.trim()) && ![props.row.id,props.row.id.slice(3)].includes(value.value.trim()):/^[1-9]\d*$/.test(value.value.trim()) && Number.isSafeInteger(Number(value.value)))
++const headers={create:'Добавить ожидание',preview:'Проверка условий',apply:'Закрыть выполненные ожидания?',human:'Подтвердить решение?',manual:'Закрыть вручную?'}
++function start(mode:string,gate?:any){info.value='';target.value=gate;kind.value='human';reason.value='';value.value='';action.value=mode}
++function changeType(id:string){kind.value=id;value.value=id==='timer'?'30':''}
++function complete(){
++ const row=props.row, v=value.value.trim(), why=reason.value.trim(), g=target.value
++ if(action.value==='create'){
++  if(!valid.value)return
++  const title={human:'Подтверждение человека',timer:`Таймер · ${v} мин`, 'gh:pr':`Слияние PR #${v}`, 'gh:run':`GitHub Actions №${v}`,bead:`Закрытие задачи ${v}`}[kind.value]
++  row.gates??=[]
++  row.gates.unshift({id:store.next(),type:kind.value,label:title,short:kind.value==='human'?'Согласование':title,why,value:v})
++  info.value='Ожидание добавлено в макет.'
++ }else if(action.value==='apply'){
++  const list=matches.value.slice()
++  for(const entry of list){entry.g.done=true;entry.g.note=entry.g.type==='timer'?'Время истекло.':'Проверка завершилась успешно.'}
++  info.value=`Закрыто в демопроекте: ${list.length}.`
++ }else if(action.value==='manual'||action.value==='human'){
++  if(!g||g.done||action.value==='manual'&&!why)return
++  g.done=true;g.manual=action.value==='manual';g.note=g.manual?'Закрыто вручную: '+why:'Решение подтверждено.'
++ }else return
++ store.syncGates();action.value=''
++}
+ </script>
+ <template>
+- <div v-if="compact" class="mt-0.5 text-[11px] flex items-center gap-1" :class="row.ready?'text-emerald-700 dark:text-emerald-400':'text-amber-700 dark:text-amber-300'">
+-   <CheckCircle2 v-if="row.ready" :size="12"/><Hourglass v-else :size="12"/>{{row.ready?'Готово к работе':label}}
++ <div v-if="compact" class="mt-0.5 text-[11px] flex items-center gap-1" :class="!pending.length?'text-emerald-700 dark:text-emerald-400':'text-amber-700 dark:text-amber-300'">
++  <Hourglass v-if="pending.length" class="shrink-0" :size="12"/><CheckCircle2 v-else :size="12"/>{{pending.length?label:row.ready?'В списке Ready':'Ожидания закрыты'}}
+  </div>
+  <section v-else data-gates class="space-y-2 text-xs">
+-  <div class="flex items-center justify-between"><h4 class="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">Ожидания · Gate</h4>
+-  <span :class="row.ready?'text-emerald-700 dark:text-emerald-400':'text-muted-foreground'">{{row.ready?'В списке Ready':'Осталось: '+pending.length+' из '+row.gates.length}}</span></div>
+-  <div v-for="g in row.gates" :key="g.id" class="rounded-md border border-border px-3 py-2 space-y-1 bg-muted/30">
++  <div class="flex items-center justify-between gap-1 flex-wrap"><h4 class="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">Ожидания · Gate</h4>
++  <Button size="sm" variant="outline" class="h-7 text-xs px-2" data-create @click="start('create')"><Plus/>Добавить ожидание</Button></div>
++  <div v-if="row.gates?.length" class="flex flex-wrap items-center gap-1 justify-between">
++   <span class="text-muted-foreground">{{row.ready?'В списке Ready':`Открыто: ${pending.length} из ${row.gates.length}`}}</span>
++   <button data-refresh class="p-1 text-muted-foreground hover:text-foreground flex gap-1 items-center" @click="info='Состояние перечитано в макете. Ничего не закрыто.'"><RefreshCw :size="12"/>Обновить состояние</button>
++  </div>
++  <div v-if="info" role="status" class="rounded bg-muted p-2">{{info}}</div>
++  <div v-for="g in row.gates" :key="g.id" :data-gate="g.id" class="rounded-md border border-border px-3 py-2 space-y-1.5 bg-muted/30 break-words">
+    <div class="flex gap-2 items-center">
+-    <CheckCircle2 v-if="g.done" :size="15" class="text-emerald-700 dark:text-emerald-400 shrink-0"/>
+-    <component v-else :is="icons[g.type]" :size="15" class="text-amber-700 dark:text-amber-300 shrink-0"/>
++    <component :is="g.manual?AlertTriangle:g.done?CheckCircle2:find(g.type).icon" :size="15" class="shrink-0" :class="g.done&&!g.manual?'text-emerald-700 dark:text-emerald-400':'text-amber-700 dark:text-amber-300'"/>
+     <strong class="font-medium">{{g.label}}</strong>
+    </div>
+-   <p class="leading-relaxed pl-[23px]">{{g.done?(g.type==='timer'?'bd проверил и закрыл таймер.':'Согласование получено.'):g.why}}</p>
+-   <div class="pl-[23px] flex items-center gap-2 text-[11px] text-muted-foreground"><span class="font-mono">{{g.id}} · {{g.type}}</span><span class="ml-auto">{{g.done?'Закрыто':'Открыто'}}</span></div>
++   <p v-if="g.why && (!g.done||g.type==='human')" class="leading-relaxed pl-[23px] whitespace-pre-wrap">{{g.why}}</p>
++   <p v-if="g.done" class="pl-[23px] whitespace-pre-wrap">{{g.note}}</p>
++   <div class="pl-[23px] flex items-center gap-2 text-[11px] text-muted-foreground"><span class="font-mono select-text">{{g.id}} · {{g.type}}</span><span class="ml-auto">{{g.done?'Закрыто':'Открыто'}}</span></div>
++   <div v-if="!g.done" class="pl-[23px]">
++    <Button v-if="g.type==='human'" size="sm" class="text-xs h-7" data-approve @click="start('human',g)">Подтвердить решение</Button>
++    <button v-else class="underline underline-offset-2 text-muted-foreground hover:text-foreground py-1" data-manual @click="start('manual',g)">Закрыть вручную…</button>
++   </div>
+   </div>
++  <Button v-if="row.gates?.length" size="sm" variant="outline" class="w-full text-xs" data-preview @click="start('preview')">Проверить условия проекта</Button>
++  <Dialog :open="!!action" @update:open="v=>{if(!v)action=''}">
++   <DialogContent class="sm:max-w-lg max-h-[90vh] overflow-y-auto" v-if="action">
++    <DialogHeader>
++     <DialogTitle>{{headers[action]}}</DialogTitle>
++     <DialogDescription>{{action==='preview'||action==='apply'?'Весь демопроект · только автоматические ожидания':row.id+' · '+row.title}}</DialogDescription>
++    </DialogHeader>
++    <template v-if="action==='create'">
++     <div class="grid gap-1.5" role="group" aria-label="Тип ожидания">
++      <button v-for="t in types" :key="t.id" :data-kind="t.id" :aria-pressed="kind===t.id" class="flex items-center text-sm gap-2.5 rounded-md border p-2.5 text-left" :class="kind===t.id?'bg-primary/10 border-primary':'border-border hover:bg-muted'" @click="changeType(t.id)"><component :is="t.icon" :size="16"/>{{t.title}}<span class="ml-auto font-mono text-xs text-muted-foreground">{{t.id}}</span></button>
++     </div>
++     <label v-if="active.field" class="grid gap-2 text-sm">{{active.field}}<Input v-model="value" data-target :placeholder="kind==='bead'?'bt-m50':kind==='gh:pr'?'42':kind==='gh:run'?'81429':'30'"/><span class="text-xs text-muted-foreground" v-if="value&&!valid">{{kind==='bead'?'Укажите ID другой задачи.':'Введите целое число больше нуля.'}}</span></label>
++     <label class="text-sm grid gap-2">Причина {{kind==='human'?'(обязательно)':'(необязательно)'}}<Textarea v-model="reason" data-reason rows="2" placeholder="Чего нужно дождаться?"/></label>
++     <p class="text-xs text-muted-foreground">Пока ожидание открыто, задача не попадёт в Ready.</p>
++    </template>
++    <template v-else-if="action==='preview'||action==='apply'">
++     <p v-if="action==='preview'" class="text-sm">Предпросмотр без изменений. Выполнено условий: {{matches.length}} из {{group.length}}. Ручные решения не проверяются.</p>
++     <p v-else class="text-sm rounded-md p-3 bg-amber-500/10">Повторная проверка охватит весь проект, а не только открытую карточку. Будут закрыты все ожидания с выполненными на момент проверки условиями. Список может измениться.</p>
++     <div class="divide-y divide-border border rounded-md px-3" v-if="group.length">
++      <div v-for="{row:task,g,met} in group" :key="g.id" class="py-2 text-sm">
++       <div class="flex justify-between gap-2"><span>{{g.label}}</span><span class="shrink-0 text-xs" :class="met?'text-emerald-700 dark:text-emerald-400':'text-muted-foreground'">{{met?'Будет закрыто':'Останется открыто'}}</span></div>
++       <div class="text-xs text-muted-foreground">{{task.id}} · {{task.title}} · {{g.id}}</div>
++      </div>
++     </div>
++    </template>
++    <template v-else>
++     <div class="rounded-md border p-3 text-sm space-y-1"><p class="font-medium">{{target.label}}</p><p class="text-muted-foreground">{{target.id}} · {{target.type}}</p><p>{{target.why}}</p></div>
++     <template v-if="action==='manual'">
++      <div class="text-sm p-3 bg-amber-500/10 rounded-md flex gap-2"><AlertTriangle class="shrink-0" :size="18"/>Условие не проверяется. Задача может стать доступной для работы раньше времени. Это не подтверждает, что событие произошло.</div>
++      <label class="grid gap-2 text-sm">Причина ручного закрытия (обязательно)<Textarea v-model="reason" data-reason placeholder="Почему можно продолжить без проверки?"/></label>
++     </template>
++     <p v-else class="text-sm">Вы подтверждаете решение только для этого ожидания. Остальные условия не изменятся.</p>
++    </template>
++    <DialogFooter class="flex-wrap gap-2">
++     <Button variant="outline" data-cancel @click="action=''">{{action==='preview'?'Вернуться':'Отмена'}}</Button>
++     <Button v-if="action==='preview'" :disabled="!matches.length" data-next @click="action='apply'">Закрыть выполненные ожидания…</Button>
++     <Button v-else data-submit :variant="action==='manual'?'destructive':'default'" :disabled="action==='create'?!valid:action==='manual'?!reason.trim():false" @click="complete">{{({human:'Подтвердить решение',manual:'Закрыть вручную',create:'Добавить ожидание',apply:'Проверить и закрыть'})[action]}}</Button>
++    </DialogFooter>
++   </DialogContent>
++  </Dialog>
+  </section>
+-</template>
+\ No newline at end of file
++</template>
+diff --git a/app/components/details/IssuePreview.vue b/app/components/details/IssuePreview.vue
+index d44ce23..d558723 100644
+--- a/app/components/details/IssuePreview.vue
++++ b/app/components/details/IssuePreview.vue
+@@ -365,7 +365,7 @@ const formatEstimate = (minutes: number) => {
+ 
+ <template>
+   <div class="space-y-3">
+-    <DemoGates v-if="issue.gates" :row="issue" />
++    <DemoGates :key="issue.id" :row="issue" />
+     <!-- Attachments Section (images from externalRef) -->
+     <div>
+       <div class="flex items-center justify-between">
+diff --git a/app/pages/index.vue b/app/pages/index.vue
+index ecd66f8..fa151d7 100644
+--- a/app/pages/index.vue
++++ b/app/pages/index.vue
+@@ -308,7 +308,6 @@ const { start: startPolling, stop: stopPolling } = useAdaptivePolling(
+ )
+ 
+ const summary=useState('summary',()=>true)
+-const step=ref(0)
+ const cards=[
+  {id:'bt-g01',title:'Опубликовать обновление',description:'Открыть доступ к новой версии после согласования и окончания окна ожидания.', gates:[
+  {id:'bt-g11',type:'human',label:'Подтверждение человека',why:'Максим должен согласовать текст релиза.'},
+@@ -317,19 +316,17 @@ const cards=[
+  {id:'bt-g03',title:'Подписать сборку',gates:[{id:'bt-g14',type:'gh:run',label:'Успешная проверка GitHub Actions',why:'Ожидается успешное завершение запуска №81429.'}]},
+  {id:'bt-g04',title:'Подготовить отчёт',gates:[{id:'bt-g15',type:'bead',label:'Закрытие задачи bt-m50',why:'Сначала нужно завершить проверку экспорта.'}]}
+ ]
+-function example(n:number){
+- step.value=n
+- const task:any=issues.value.find(x=>x.id===cards[0].id)
+- task.gates=cards[0].gates.map((gate,i)=>({...gate,done:i<n}))
+- task.blockedBy=task.gates.filter(g=>!g.done).map(g=>g.id)
+- task.ready=n===2
++function syncGates(){
++ for(const row of issues.value as any[]){
++   if(!row.gates) continue
++   row.blockedBy=row.gates.filter(g=>!g.done).map(g=>g.id)
++   row.ready=row.status==='open' && !row.blockedBy.length
++ }
+  updateFromPollData({readyIssues:issues.value.filter(x=>x.status==='open'&&!x.blockedBy?.length)})
+- demoFilter.value=''
+- filters.value.assignee=[]
+- readyOnly.value=false
+- selectIssue(task)
+- isRightSidebarOpen.value=true
+ }
++let serial=15
++provide('demoGateStore',{issues,syncGates,next:()=> 'bt-g'+(++serial)})
++function resetDemo(){window.location.reload()}
+ const agents=useState<any[]>('agents',()=>[])
+ const holder=useState('slot-demo',()=> '019b65ec-4417-7e55-a628-2848ba0544c9')
+ const demoFilter=useState('demo-filter',()=> '')
+@@ -363,7 +360,7 @@ onMounted(async () => {
+   ].map(([id,title,assignee,signal,end,description],i)=>({id:'bt-'+id,title,assignee,signal,end,expired:end && end<'15:42',description,priority:i<4?1:2,status:i<8?'in_progress':'open',type:i===0?'bug':'task',labels:[],createdAt:now,updatedAt:now})) as any
+   agents.value=issues.value
+   issues.value.unshift(...cards.map((card,i)=>({...card,blockedBy:card.gates.map(g=>g.id),status:'open',priority:0,type:'task',labels:[],createdAt:now,updatedAt:now})) as any)
+-  example(0)
++  syncGates()
+   isLoading.value=false
+   isLeftSidebarOpen.value=true
+   selectIssue(issues.value[0])
+@@ -1034,8 +1031,8 @@ const handleKpiClick = (kpi: KpiFilter) => {
+ 
+ <template>
+   <div class="fixed inset-x-0 top-0 h-10 flex justify-center items-center gap-3 bg-muted text-xs text-foreground border-b border-border">
+-    <span class="text-muted-foreground">Демо Gate · 15:42 YEKT</span>
+-    <button v-for="(label,i) in ['1 · Два ожидания','2 · Согласовано','3 · Таймер проверен']" :data-step="i" :aria-pressed="step===i" :class="step===i?'bg-primary text-primary-foreground':'hover:bg-background'" class="rounded-md px-3 py-1" @click="example(i)">{{ label }}</button>
++    <span class="text-muted-foreground">Демо Gate · 15:42 YEKT · Без записи в bd</span>
++    <button class="border rounded-md px-3 py-1 hover:bg-background" @click="resetDemo">Начать заново</button>
+   </div>
+   <div class="fixed inset-x-0 bottom-0 top-10 grid grid-rows-[1fr_auto] bg-background">
+     <!-- Zoomable content (header + panels) -->

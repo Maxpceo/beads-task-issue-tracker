@@ -1,0 +1,131 @@
+diff --git a/app/components/DemoGates.vue b/app/components/DemoGates.vue
+new file mode 100644
+index 0000000..3e4f4d2
+--- /dev/null
++++ b/app/components/DemoGates.vue
+@@ -0,0 +1,25 @@
++<script setup lang="ts">
++import { CheckCircle2, Hourglass, UserRound, GitPullRequest, Timer, Workflow, Link2 } from 'lucide-vue-next'
++const props=defineProps<{row:any,compact?:boolean}>()
++const icons={human:UserRound,timer:Timer,'gh:pr':GitPullRequest,'gh:run':Workflow,bead:Link2}
++const pending=computed(()=>props.row.gates.filter(g=>!g.done))
++const label=computed(()=>pending.value.map(g=>({human:'Согласование',timer:'Таймер','gh:pr':'Слияние PR #42','gh:run':'GitHub Actions №81429',bead:'Закрытие bt-m50'}[g.type])).join(' · '))
++</script>
++<template>
++ <div v-if="compact" class="mt-0.5 text-[11px] flex items-center gap-1" :class="row.ready?'text-emerald-700 dark:text-emerald-400':'text-amber-700 dark:text-amber-300'">
++   <CheckCircle2 v-if="row.ready" :size="12"/><Hourglass v-else :size="12"/>{{row.ready?'Готово к работе':label}}
++ </div>
++ <section v-else data-gates class="space-y-2 text-xs">
++  <div class="flex items-center justify-between"><h4 class="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">Ожидания · Gate</h4>
++  <span :class="row.ready?'text-emerald-700 dark:text-emerald-400':'text-muted-foreground'">{{row.ready?'В списке Ready':'Осталось: '+pending.length+' из '+row.gates.length}}</span></div>
++  <div v-for="g in row.gates" :key="g.id" class="rounded-md border border-border px-3 py-2 space-y-1 bg-muted/30">
++   <div class="flex gap-2 items-center">
++    <CheckCircle2 v-if="g.done" :size="15" class="text-emerald-700 dark:text-emerald-400 shrink-0"/>
++    <component v-else :is="icons[g.type]" :size="15" class="text-amber-700 dark:text-amber-300 shrink-0"/>
++    <strong class="font-medium">{{g.label}}</strong>
++   </div>
++   <p class="leading-relaxed pl-[23px]">{{g.done?(g.type==='timer'?'bd проверил и закрыл таймер.':'Согласование получено.'):g.why}}</p>
++   <div class="pl-[23px] flex items-center gap-2 text-[11px] text-muted-foreground"><span class="font-mono">{{g.id}} · {{g.type}}</span><span class="ml-auto">{{g.done?'Закрыто':'Открыто'}}</span></div>
++  </div>
++ </section>
++</template>
+\ No newline at end of file
+diff --git a/app/components/details/IssuePreview.vue b/app/components/details/IssuePreview.vue
+index 87d89a4..d44ce23 100644
+--- a/app/components/details/IssuePreview.vue
++++ b/app/components/details/IssuePreview.vue
+@@ -365,6 +365,7 @@ const formatEstimate = (minutes: number) => {
+ 
+ <template>
+   <div class="space-y-3">
++    <DemoGates v-if="issue.gates" :row="issue" />
+     <!-- Attachments Section (images from externalRef) -->
+     <div>
+       <div class="flex items-center justify-between">
+@@ -671,7 +672,7 @@ const formatEstimate = (minutes: number) => {
+       </div>
+       <div v-show="isDependenciesOpen" class="mt-1 pl-4.5 space-y-2">
+         <!-- Blocked By -->
+-        <div v-if="issue.blockedBy?.length">
++        <div v-if="issue.blockedBy?.length && !issue.gates">
+           <h5 class="text-[10px] font-medium text-sky-400 uppercase tracking-wide mb-0.5">{{ t('details.sections.blockedBy') }}</h5>
+           <div class="space-y-0.5">
+             <div
+diff --git a/app/components/issues/IssueTable.vue b/app/components/issues/IssueTable.vue
+index 35eaa82..ba39167 100644
+--- a/app/components/issues/IssueTable.vue
++++ b/app/components/issues/IssueTable.vue
+@@ -862,6 +862,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
+ 
+                   <template v-else-if="col.id === 'title'">
+                     <span class="text-xs font-medium [overflow-wrap:anywhere]" :class="titleClass" :title="issue.title">{{ issue.title }}</span>
++                <DemoGates v-if="issue.gates" :row="issue" compact />
+                   </template>
+ 
+                   <template v-else-if="col.id === 'status'">
+@@ -967,6 +968,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
+ 
+               <template v-else-if="col.id === 'title'">
+                 <span class="text-xs font-medium [overflow-wrap:anywhere]" :class="titleClass" :title="issue.title">{{ issue.title }}</span>
++                <DemoGates v-if="issue.gates" :row="issue" compact />
+               </template>
+ 
+               <template v-else-if="col.id === 'status'">
+diff --git a/app/pages/index.vue b/app/pages/index.vue
+index 928ece3..ecd66f8 100644
+--- a/app/pages/index.vue
++++ b/app/pages/index.vue
+@@ -308,6 +308,28 @@ const { start: startPolling, stop: stopPolling } = useAdaptivePolling(
+ )
+ 
+ const summary=useState('summary',()=>true)
++const step=ref(0)
++const cards=[
++ {id:'bt-g01',title:'Опубликовать обновление',description:'Открыть доступ к новой версии после согласования и окончания окна ожидания.', gates:[
++ {id:'bt-g11',type:'human',label:'Подтверждение человека',why:'Максим должен согласовать текст релиза.'},
++ {id:'bt-g12',type:'timer',label:'Таймер до 15:40 YEKT',why:'Пауза 30 минут. Время вышло, но bd ещё не закрыл ожидание.'}]},
++ {id:'bt-g02',title:'Обновить документацию API',gates:[{id:'bt-g13',type:'gh:pr',label:'Слияние PR #42',why:'Документацию можно обновить после слияния изменений API.'}]},
++ {id:'bt-g03',title:'Подписать сборку',gates:[{id:'bt-g14',type:'gh:run',label:'Успешная проверка GitHub Actions',why:'Ожидается успешное завершение запуска №81429.'}]},
++ {id:'bt-g04',title:'Подготовить отчёт',gates:[{id:'bt-g15',type:'bead',label:'Закрытие задачи bt-m50',why:'Сначала нужно завершить проверку экспорта.'}]}
++]
++function example(n:number){
++ step.value=n
++ const task:any=issues.value.find(x=>x.id===cards[0].id)
++ task.gates=cards[0].gates.map((gate,i)=>({...gate,done:i<n}))
++ task.blockedBy=task.gates.filter(g=>!g.done).map(g=>g.id)
++ task.ready=n===2
++ updateFromPollData({readyIssues:issues.value.filter(x=>x.status==='open'&&!x.blockedBy?.length)})
++ demoFilter.value=''
++ filters.value.assignee=[]
++ readyOnly.value=false
++ selectIssue(task)
++ isRightSidebarOpen.value=true
++}
+ const agents=useState<any[]>('agents',()=>[])
+ const holder=useState('slot-demo',()=> '019b65ec-4417-7e55-a628-2848ba0544c9')
+ const demoFilter=useState('demo-filter',()=> '')
+@@ -340,10 +362,11 @@ onMounted(async () => {
+     ['m50','Проверить экспорт'],['m51','Проверить статусы']
+   ].map(([id,title,assignee,signal,end,description],i)=>({id:'bt-'+id,title,assignee,signal,end,expired:end && end<'15:42',description,priority:i<4?1:2,status:i<8?'in_progress':'open',type:i===0?'bug':'task',labels:[],createdAt:now,updatedAt:now})) as any
+   agents.value=issues.value
+-  updateFromPollData({readyIssues:issues.value.slice(8)})
++  issues.value.unshift(...cards.map((card,i)=>({...card,blockedBy:card.gates.map(g=>g.id),status:'open',priority:0,type:'task',labels:[],createdAt:now,updatedAt:now})) as any)
++  example(0)
+   isLoading.value=false
+   isLeftSidebarOpen.value=true
+-  selectIssue(issues.value[1])
++  selectIssue(issues.value[0])
+   isRightSidebarOpen.value=true
+   return
+   // [perf:app_boot] Mark the moment onMounted fires so we can attribute cold-open latency
+@@ -1011,8 +1034,8 @@ const handleKpiClick = (kpi: KpiFilter) => {
+ 
+ <template>
+   <div class="fixed inset-x-0 top-0 h-10 flex justify-center items-center gap-3 bg-muted text-xs text-foreground border-b border-border">
+-    <span class="text-muted-foreground">Демо · 15:42 YEKT</span>
+-    <button v-for="(label,i) in ['А · Таблица и карточка','Б · Со сводкой']" :aria-pressed="summary===!!i" :class="summary===!!i?'bg-primary text-primary-foreground':'hover:bg-background'" class="rounded-md px-3 py-1" @click="summary=!!i">{{ label }}</button>
++    <span class="text-muted-foreground">Демо Gate · 15:42 YEKT</span>
++    <button v-for="(label,i) in ['1 · Два ожидания','2 · Согласовано','3 · Таймер проверен']" :data-step="i" :aria-pressed="step===i" :class="step===i?'bg-primary text-primary-foreground':'hover:bg-background'" class="rounded-md px-3 py-1" @click="example(i)">{{ label }}</button>
+   </div>
+   <div class="fixed inset-x-0 bottom-0 top-10 grid grid-rows-[1fr_auto] bg-background">
+     <!-- Zoomable content (header + panels) -->

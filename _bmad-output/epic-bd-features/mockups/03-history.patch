@@ -1,0 +1,320 @@
+diff --git a/app/app.vue b/app/app.vue
+index 4360640..43feff5 100644
+--- a/app/app.vue
++++ b/app/app.vue
+@@ -5,7 +5,7 @@
+ 
+   localStorage.setItem('beads:locale','ru')
+   localStorage.setItem('beads:leftSidebarWidth','280')
+-  localStorage.setItem('beads:rightSidebarWidth','340')
++  localStorage.setItem('beads:rightSidebarWidth','429')
+   const { ready, checking, error, confirmationRequired, init } = useCliClient()
+   const { locale } = useLocale()
+   const { isDark } = useTheme()
+diff --git a/app/components/DemoHistory.vue b/app/components/DemoHistory.vue
+new file mode 100644
+index 0000000..cdd5def
+--- /dev/null
++++ b/app/components/DemoHistory.vue
+@@ -0,0 +1,60 @@
++<script setup lang="ts">
++import { ArrowRightLeft, UserCheck, MessageSquare, Pencil, Tag, ChevronDown, Plus, Copy, Check, History, RotateCw } from 'lucide-vue-next'
++import sample from './history-sample.json'
++const props=defineProps<{tab:number,issue:any}>()
++const names={title:'Название',description:'Описание',priority:'Приоритет',assignee:'Исполнитель',notes:'Заметки',metadata:'Метаданные',status:'Статус'}
++const time=(s:string)=>new Date(s).toLocaleTimeString('ru-RU',{timeZone:'Asia/Yekaterinburg',hour12:false})
++const fmt=(key:string,v:any)=>v==null?'Не задано':key==='priority'?'P'+v:typeof v==='object'?JSON.stringify(v,null,2):v
++const rows:any[]=[...sample.events,...props.issue.comments.map(c=>({type:'comment',at:c.createdAt,actor:c.author,detail:c.content}))].sort((a,b)=>Date.parse(b.at)-Date.parse(a.at))
++const assignments=sample.assignments
++const people=new Set(assignments.map(x=>x.name))
++const expanded=ref(new Set([rows.findIndex(e=>e.changes?.some(c=>c.key==='notes'))]))
++const toggled=ref(-1)
++const copyResult=ref('')
++async function copy(s:string,i:number){toggled.value=i;try{await navigator.clipboard.writeText(s);copyResult.value='Скопировано'}catch{copyResult.value='Выделите ID вручную'}setTimeout(()=>copyResult.value='',1600)}
++function title(e:any){if(e.type==='updated')return e.changes[0]?.key==='assignee'?'Смена исполнителя':e.changes.map(c=>names[c.key]).join(' · ');return {claimed:'Задача взята в работу',created:'Создание задачи',label_added:'Добавлена метка',lease_rearmed:'Захват возобновлён',comment:'Комментарий'}[e.type]}
++function icon(e:any){return e.changes?.[0]?.key==='assignee'?ArrowRightLeft:({created:Plus,label_added:Tag,comment:MessageSquare,lease_rearmed:RotateCw,claimed:UserCheck}[e.type]||Pencil)}
++function toggle(i:number){if(expanded.value.has(i))expanded.value.delete(i);else expanded.value.add(i)}
++</script>
++<template>
++ <section class="text-xs" data-history>
++  <div class="flex items-center justify-between gap-1 mb-3 rounded-md bg-muted/50 border border-border px-3 py-2.5">
++    <div><span class="text-muted-foreground">Сейчас назначен</span><div class="mt-0.5 font-mono" :title="issue.assignee">{{demoOwner(issue.assignee)}}</div></div>
++    <div class="text-right"><span class="font-medium">{{people.size}} исполнителя</span><div class="text-muted-foreground mt-0.5">{{assignments.length}} назначения</div></div>
++  </div>
++  <div class="flex items-center justify-between text-muted-foreground mb-2 text-[11px]"><span>21 декабря 2026 · YEKT</span><span>{{tab===1?'Сначала новые':'По версиям задачи'}}</span></div>
++  <div v-if="tab===1" class="relative">
++   <div class="absolute top-3 bottom-5 left-[11px] border-l border-border"></div>
++   <article v-for="(e,i) in rows" :key="i" class="flex gap-2.5 relative pb-3" :data-event="e.type">
++    <div class="shrink-0 size-6 rounded-full bg-card"><div class="size-full rounded-full grid place-items-center" :class="e.changes?.[0]?.key==='assignee'?'bg-sky-500/15 text-sky-700 dark:text-sky-300':e.type==='comment'?'bg-violet-500/15 text-violet-700 dark:text-violet-300':'bg-muted text-muted-foreground'"><component :is="icon(e)" :size="13"/></div></div>
++    <div class="flex-1 min-w-0 pt-0.5">
++     <div class="flex items-baseline gap-2 justify-between"><span class="font-medium">{{title(e)}}</span><time class="text-muted-foreground tabular-nums text-[11px]">{{time(e.at)}}</time></div>
++     <div class="text-muted-foreground mt-0.5 break-words">Автор: <span :title="e.actor" :class="e.actor.length===36?'font-mono text-[11px]':''">{{demoOwner(e.actor)}}</span></div>
++     <p v-if="e.type==='comment'" class="border-l-2 border-violet-400 mt-1.5 pl-2">{{e.detail}} <span class="text-[10px] text-muted-foreground">· bd comments</span></p>
++     <span v-if="e.type==='label_added'" class="inline-block mt-1 px-1.5 rounded bg-muted font-mono">{{e.detail.split(': ')[1]}}</span>
++     <template v-if="e.changes?.length">
++      <div v-if="e.changes[0].key==='assignee' && e.type!=='claimed'" class="mt-1 flex gap-1 items-center flex-wrap font-mono text-[11px]"><span :title="e.changes[0].old">{{demoOwner(e.changes[0].old)}}</span> → <span class="text-sky-700 dark:text-sky-300" :title="e.changes[0].new">{{demoOwner(e.changes[0].new)}}</span></div>
++      <button class="flex items-center gap-1 py-1 text-sky-700 dark:text-sky-300 hover:underline" :data-change="e.changes[0].key" :aria-expanded="expanded.has(i)" @click="toggle(i)"><ChevronDown :size="13" :class="expanded.has(i)?'':'-rotate-90'"/>{{expanded.has(i)?'Скрыть изменения':'Было и стало'}} <span v-if="e.changes.length>1">· {{e.changes.length}}</span></button>
++      <div v-if="expanded.has(i)" class="space-y-2 mt-1">
++       <div v-for="c in e.changes" :key="c.key" class="rounded-md overflow-hidden border border-border" :data-field="c.key">
++        <div v-if="e.changes.length>1" class="font-medium px-2 py-1 bg-muted">{{names[c.key]}}</div>
++        <div v-for="(field,j) in ['old','new']" :key="field" class="px-2 py-1.5 flex gap-2" :class="j?'bg-emerald-500/10':'bg-red-500/10'">
++         <span class="text-[11px] font-medium w-9 shrink-0" :class="j?'dark:text-emerald-300 text-emerald-800':'dark:text-red-300 text-red-800'">{{j?'Стало':'Было'}}</span>
++         <span class="whitespace-pre-wrap select-text [overflow-wrap:anywhere]" :class="['assignee','metadata'].includes(c.key)?'font-mono text-[11px]':''">{{fmt(c.key,c[field])}}</span>
++        </div>
++       </div>
++      </div>
++     </template>
++    </div>
++   </article>
++  </div>
++  <div v-else class="space-y-2">
++   <div v-for="(x,i) in assignments" :key="i" class="border rounded-md p-3 space-y-2" :class="i===0?'border-sky-500/50 bg-sky-500/5':'border-border'" data-period>
++    <div class="flex justify-between gap-2"><span class="font-medium">{{i===0?'Повторное назначение':i===1?'Передача задачи':'Первое назначение'}}</span><span v-if="!i" class="text-sky-700 dark:text-sky-300">Текущий</span></div>
++    <div class="flex items-center gap-2"><span class="font-mono text-[11px] select-text break-all">{{x.name}}</span><button class="ml-auto p-1.5 rounded-md hover:bg-muted" @click="copy(x.name,i)" title="Скопировать ID" aria-label="Скопировать ID"><Check v-if="toggled===i&&copyResult==='Скопировано'" :size="14"/><Copy v-else :size="14"/></button></div>
++    <div class="flex justify-between gap-1 text-muted-foreground"><span class="tabular-nums">{{time(x.at)}} — {{i===0?'сейчас':time(assignments[i-1].at)}}</span><span role="status" v-if="toggled===i">{{copyResult}}</span></div>
++   </div>
++   <p class="text-muted-foreground leading-relaxed mt-3">Первый исполнитель вернулся к задаче. Его ID учтён один раз. Время назначения не показывает, сколько длилась работа.</p>
++  </div>
++ </section>
++</template>
+diff --git a/app/components/details/IssuePreview.vue b/app/components/details/IssuePreview.vue
+index d558723..d34a72b 100644
+--- a/app/components/details/IssuePreview.vue
++++ b/app/components/details/IssuePreview.vue
+@@ -361,10 +361,17 @@ const formatEstimate = (minutes: number) => {
+   const mins = minutes % 60
+   return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`
+ }
++const demoTab = useState('history-tab',()=>0)
++watch(()=>props.issue.id,id=>{demoTab.value=id==='bt-m42'?1:0},{immediate:true})
+ </script>
+ 
+ <template>
+   <div class="space-y-3">
++    <div v-if="issue.id==='bt-m42'" class="sticky top-0 z-10 bg-card flex border-b text-xs mb-3">
++      <button v-for="(label,i) in ['Карточка','История','Назначения']" :key="i" :data-tab="i" :aria-pressed="demoTab===i" @click="demoTab=i" class="py-2 px-1 flex-1 border-b-2 font-medium hover:bg-muted" :class="demoTab===i?'border-primary text-foreground':'border-transparent text-muted-foreground'">{{label}}</button>
++    </div>
++    <DemoHistory v-if="demoTab!==0 && issue.id==='bt-m42'" :tab="demoTab" :issue="issue" />
++    <template v-else>
+     <DemoGates :key="issue.id" :row="issue" />
+     <!-- Attachments Section (images from externalRef) -->
+     <div>
+@@ -919,5 +926,6 @@ const formatEstimate = (minutes: number) => {
+         <p class="text-xs font-mono">{{ issue.specId }}</p>
+       </div>
+     </div>
++    </template>
+   </div>
+ </template>
+diff --git a/app/components/history-sample.json b/app/components/history-sample.json
+new file mode 100644
+index 0000000..2b449cd
+--- /dev/null
++++ b/app/components/history-sample.json
+@@ -0,0 +1,149 @@
++{
++  "events": [
++    {
++      "type": "lease_rearmed",
++      "actor": "019b65ec-4417-7e55-a628-2848ba0544c9",
++      "at": "2026-12-21T01:08:39Z"
++    },
++    {
++      "type": "updated",
++      "actor": "Мария",
++      "at": "2026-12-21T01:08:39Z",
++      "changes": [
++        {
++          "key": "notes",
++          "old": "Проверки на macOS прошли.",
++          "new": "Проверки на macOS прошли.\nМожно готовить слияние."
++        }
++      ]
++    },
++    {
++      "type": "updated",
++      "actor": "019b65c1-8134-73c5-9290-f87d6c6d1de3",
++      "at": "2026-12-21T01:08:38Z",
++      "changes": [
++        {
++          "key": "assignee",
++          "old": "019b65c1-8134-73c5-9290-f87d6c6d1de3",
++          "new": "019b65ec-4417-7e55-a628-2848ba0544c9"
++        }
++      ]
++    },
++    {
++      "type": "updated",
++      "actor": "019b65c1-8134-73c5-9290-f87d6c6d1de3",
++      "at": "2026-12-21T01:08:38Z",
++      "changes": [
++        {
++          "key": "metadata",
++          "old": {
++            "stage": "review"
++          },
++          "new": {
++            "stage": "verified"
++          }
++        },
++        {
++          "key": "notes",
++          "old": null,
++          "new": "Проверки на macOS прошли."
++        }
++      ]
++    },
++    {
++      "type": "lease_rearmed",
++      "actor": "019b65c1-8134-73c5-9290-f87d6c6d1de3",
++      "at": "2026-12-21T01:08:37Z"
++    },
++    {
++      "type": "updated",
++      "actor": "019b65ec-4417-7e55-a628-2848ba0544c9",
++      "at": "2026-12-21T01:08:36Z",
++      "changes": [
++        {
++          "key": "assignee",
++          "old": "019b65ec-4417-7e55-a628-2848ba0544c9",
++          "new": "019b65c1-8134-73c5-9290-f87d6c6d1de3"
++        }
++      ]
++    },
++    {
++      "type": "updated",
++      "actor": "Мария",
++      "at": "2026-12-21T01:08:35Z",
++      "changes": [
++        {
++          "key": "description",
++          "old": "Проверить сборку.",
++          "new": "Дождаться проверок перед слиянием."
++        },
++        {
++          "key": "priority",
++          "old": 2,
++          "new": 1
++        },
++        {
++          "key": "title",
++          "old": "Подготовить изменения",
++          "new": "Собрать изменения в main"
++        }
++      ]
++    },
++    {
++      "type": "label_added",
++      "actor": "019b65ec-4417-7e55-a628-2848ba0544c9",
++      "at": "2026-12-21T01:08:35Z",
++      "detail": "Added label: release"
++    },
++    {
++      "type": "updated",
++      "actor": "019b65ec-4417-7e55-a628-2848ba0544c9",
++      "at": "2026-12-21T01:08:35Z",
++      "changes": [
++        {
++          "key": "metadata",
++          "old": null,
++          "new": {
++            "stage": "review"
++          }
++        }
++      ]
++    },
++    {
++      "type": "claimed",
++      "actor": "019b65ec-4417-7e55-a628-2848ba0544c9",
++      "at": "2026-12-21T01:08:34Z",
++      "changes": [
++        {
++          "key": "assignee",
++          "old": null,
++          "new": "019b65ec-4417-7e55-a628-2848ba0544c9"
++        },
++        {
++          "key": "status",
++          "old": "open",
++          "new": "in_progress"
++        }
++      ]
++    },
++    {
++      "type": "created",
++      "actor": "Мария",
++      "at": "2026-12-21T01:08:34Z"
++    }
++  ],
++  "assignments": [
++    {
++      "name": "019b65ec-4417-7e55-a628-2848ba0544c9",
++      "at": "2026-12-21T06:08:38.609+05:00"
++    },
++    {
++      "name": "019b65c1-8134-73c5-9290-f87d6c6d1de3",
++      "at": "2026-12-21T06:08:37.056+05:00"
++    },
++    {
++      "name": "019b65ec-4417-7e55-a628-2848ba0544c9",
++      "at": "2026-12-21T06:08:34.792+05:00"
++    }
++  ]
++}
+\ No newline at end of file
+diff --git a/app/pages/index.vue b/app/pages/index.vue
+index fa151d7..9b912b1 100644
+--- a/app/pages/index.vue
++++ b/app/pages/index.vue
+@@ -307,6 +307,7 @@ const { start: startPolling, stop: stopPolling } = useAdaptivePolling(
+   },
+ )
+ 
++const historyTab = useState('history-tab',()=>0)
+ const summary=useState('summary',()=>true)
+ const cards=[
+  {id:'bt-g01',title:'Опубликовать обновление',description:'Открыть доступ к новой версии после согласования и окончания окна ожидания.', gates:[
+@@ -358,12 +359,16 @@ onMounted(async () => {
+     ['m49','Обновить перевод','Мария'],
+     ['m50','Проверить экспорт'],['m51','Проверить статусы']
+   ].map(([id,title,assignee,signal,end,description],i)=>({id:'bt-'+id,title,assignee,signal,end,expired:end && end<'15:42',description,priority:i<4?1:2,status:i<8?'in_progress':'open',type:i===0?'bug':'task',labels:[],createdAt:now,updatedAt:now})) as any
++  Object.assign(issues.value[1],{
++    notes:'Проверки на macOS прошли.\nМожно готовить слияние.',labels:['release'],metadata:{stage:'verified'},createdAt:'2026-12-21T06:08:34+05:00',updatedAt:'2026-12-21T06:08:39+05:00',
++    comments:[{id:'demo-comment',author:'Мария',content:'Проверьте сборку на macOS.',createdAt:'2026-12-21T06:08:36+05:00'}],commentCount:1
++  })
+   agents.value=issues.value
+   issues.value.unshift(...cards.map((card,i)=>({...card,blockedBy:card.gates.map(g=>g.id),status:'open',priority:0,type:'task',labels:[],createdAt:now,updatedAt:now})) as any)
+   syncGates()
+   isLoading.value=false
+   isLeftSidebarOpen.value=true
+-  selectIssue(issues.value[0])
++  selectIssue(issues.value.find(x=>x.id==='bt-m42')!)
+   isRightSidebarOpen.value=true
+   return
+   // [perf:app_boot] Mark the moment onMounted fires so we can attribute cold-open latency
+@@ -1031,7 +1036,8 @@ const handleKpiClick = (kpi: KpiFilter) => {
+ 
+ <template>
+   <div class="fixed inset-x-0 top-0 h-10 flex justify-center items-center gap-3 bg-muted text-xs text-foreground border-b border-border">
+-    <span class="text-muted-foreground">Демо Gate · 15:42 YEKT · Без записи в bd</span>
++    <span class="text-muted-foreground">История · демоданные bd 1.4.0 · пример m42</span>
++    <button class="border rounded-md px-3 py-1 hover:bg-background" @click="handleSelectIssue(issues.find(x=>x.id==='bt-m42'))">Открыть m42</button>
+     <button class="border rounded-md px-3 py-1 hover:bg-background" @click="resetDemo">Начать заново</button>
+   </div>
+   <div class="fixed inset-x-0 bottom-0 top-10 grid grid-rows-[1fr_auto] bg-background">
+@@ -1307,6 +1313,7 @@ const handleKpiClick = (kpi: KpiFilter) => {
+                   @remove-relation="confirmRemoveRelation"
+                 />
+                 <CommentSection
++                  v-if="!historyTab"
+                   class="mt-3"
+                   :comments="selectedIssue.comments || []"
+                   :incomplete="selectedIssue.commentsIncomplete"
+@@ -1486,6 +1493,7 @@ const handleKpiClick = (kpi: KpiFilter) => {
+                 @remove-relation="confirmRemoveRelation"
+               />
+               <CommentSection
++                  v-if="!historyTab"
+                 class="mt-3"
+                 :comments="selectedIssue.comments || []"
+                 :incomplete="selectedIssue.commentsIncomplete"

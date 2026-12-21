@@ -1,0 +1,351 @@
+diff --git a/app/app.vue b/app/app.vue
+index a9c5104..4360640 100644
+--- a/app/app.vue
++++ b/app/app.vue
+@@ -3,6 +3,9 @@
+   import { NotificationToast } from '~/components/ui/notification-toast'
+   import { Button } from '~/components/ui/button'
+ 
++  localStorage.setItem('beads:locale','ru')
++  localStorage.setItem('beads:leftSidebarWidth','280')
++  localStorage.setItem('beads:rightSidebarWidth','340')
+   const { ready, checking, error, confirmationRequired, init } = useCliClient()
+   const { locale } = useLocale()
+   const { isDark } = useTheme()
+diff --git a/app/components/DemoOwners.vue b/app/components/DemoOwners.vue
+new file mode 100644
+index 0000000..9ff6ca2
+--- /dev/null
++++ b/app/components/DemoOwners.vue
+@@ -0,0 +1,29 @@
++<script setup lang="ts">
++import { ChevronDown, GitMerge, Check } from 'lucide-vue-next'
++const agents=useState<any[]>('agents')
++const holder=useState<string>('slot-demo')
++const active=useState<string>('demo-filter')
++const expanded=ref(true)
++const groups=computed(()=>Array.from(new Set(agents.value.map(i=>i.assignee).filter(Boolean))).map(name=>{
++ const rows=agents.value.filter(i=>i.assignee===name)
++ return {name,count:rows.length,expired:rows.filter(i=>i.expired).length,unknown:rows.filter(i=>!i.end).length}
++}))
++function toggle(name:string){active.value=active.value===name?'':name}
++</script>
++<template>
++<div class="pb-3 border-b border-border space-y-2 text-xs">
++ <button class="flex w-full items-center gap-2 text-muted-foreground hover:text-foreground" :aria-expanded="expanded" @click="expanded=!expanded"><ChevronDown :size="13" :class="expanded?'':'-rotate-90'"/>Исполнители <span class="ml-auto">({{groups.length}})</span></button>
++ <template v-if="expanded">
++  <button data-slot-demo class="flex w-full items-center justify-between bg-sky-500/10 text-sky-700 dark:text-sky-300 rounded-md px-2 py-2 hover:bg-sky-500/20" @click="toggle(holder)" :title="'Владелец Merge Slot: '+holder"><span class="flex items-center gap-1"><GitMerge :size="13"/>Merge Slot</span><span class="font-mono text-[11px]">{{demoOwner(holder)}}</span></button>
++  <div class="divide-y divide-border">
++   <button v-for="g in groups" :key="g.name" :data-owner="g.name" @click="toggle(g.name)" :aria-pressed="active===g.name" :title="g.name" class="w-full text-left px-2 py-2 rounded-sm hover:bg-muted" :class="active===g.name?'bg-primary/15 ring-1 ring-inset ring-primary':''">
++    <span class="flex items-center justify-between"><span class="flex items-center gap-1"><Check v-if="active===g.name" :size="13"/><span :class="g.name.length===36?'font-mono':''">{{demoOwner(g.name)}}</span></span><span class="text-muted-foreground">{{g.count}} задачи</span></span>
++    <span class="text-[11px] text-amber-700 dark:text-amber-400" v-if="g.expired">Истёк {{g.expired}} захват из {{g.count}}</span>
++    <span v-else class="text-muted-foreground text-[11px]">{{g.unknown?'Нет данных о захватах':'Все захваты действуют'}}</span>
++   </button>
++  </div>
++  <button v-if="active" class="text-primary underline underline-offset-2" @click="active=''">Сбросить выбор исполнителя</button>
++  <div v-else class="text-muted-foreground text-[11px]">Выберите исполнителя, чтобы увидеть его задачи.</div>
++ </template>
++</div>
++</template>
+\ No newline at end of file
+diff --git a/app/components/LeaseDemo.vue b/app/components/LeaseDemo.vue
+new file mode 100644
+index 0000000..95f8854
+--- /dev/null
++++ b/app/components/LeaseDemo.vue
+@@ -0,0 +1,30 @@
++<script setup lang="ts">
++import { Copy, Check } from 'lucide-vue-next'
++const props=defineProps<{row:any,full?:boolean}>()
++const holder=useState<string>('slot-demo')
++const copied=ref('')
++async function copy(){
++ try{await navigator.clipboard.writeText(props.row.assignee);copied.value='Скопировано'}catch{copied.value='Выделите значение вручную'}
++ setTimeout(()=>copied.value='',1800)
++}
++</script>
++<template>
++ <div v-if="row.assignee" class="text-xs" :title="row.assignee">
++   <template v-if="full">
++    <div class="flex items-center gap-1">
++     <span class="font-mono break-all select-text text-[11px]">{{row.assignee}}</span>
++     <button class="p-1.5 hover:bg-muted rounded shrink-0" title="Скопировать исполнителя" aria-label="Скопировать исполнителя" @click="copy"><Check v-if="copied==='Скопировано'" :size="14"/><Copy v-else :size="14"/></button>
++    </div>
++    <div v-if="copied" role="status" class="text-xs">{{copied}}</div>
++    <div v-if="holder===row.assignee" class="text-sky-600 dark:text-sky-400 mb-2">Исполнитель держит Merge Slot</div>
++    <div class="grid grid-cols-2 gap-3 mt-2">
++     <div><div class="text-muted-foreground text-[11px]">Последний сигнал</div>{{row.signal ? row.signal+' YEKT':'Нет данных'}}</div>
++     <div><div class="text-muted-foreground text-[11px]">Захват задачи</div><span :class="row.expired?'text-amber-700 dark:text-amber-400':''">{{row.end?(row.expired?'Истёк в ':'До ')+row.end+' YEKT':'Нет данных'}}</span></div>
++    </div>
++   </template>
++   <template v-else>
++     <span :class="row.assignee.length===36?'font-mono text-[11px]':''">{{demoOwner(row.assignee)}}</span>
++     <span class="block text-[11px]" :class="!row.end?'text-muted-foreground':row.expired?'text-amber-700 dark:text-amber-400':'text-emerald-700 dark:text-emerald-400'">{{row.end?(row.expired?'Истёк в ':'До ')+row.end:'Нет данных'}}</span>
++   </template>
++ </div><span v-else class="text-muted-foreground text-xs">{{full?'Не назначено':'—'}}</span>
++</template>
+\ No newline at end of file
+diff --git a/app/components/dashboard/DashboardContent.vue b/app/components/dashboard/DashboardContent.vue
+index 30a1099..f8ae0c6 100644
+--- a/app/components/dashboard/DashboardContent.vue
++++ b/app/components/dashboard/DashboardContent.vue
+@@ -52,6 +52,7 @@ const isInProgressCollapsed = useProjectStorage('inProgressCollapsed', true)
+ const isBlockedCollapsed = useProjectStorage('blockedCollapsed', true)
+ const isPinnedCollapsed = useProjectStorage('pinnedCollapsed', false)
+ const isReadyCollapsed = useProjectStorage('readyCollapsed', true)
++const summary=useState('summary',()=>true)
+ </script>
+ 
+ <template>
+@@ -70,6 +71,7 @@ const isReadyCollapsed = useProjectStorage('readyCollapsed', true)
+       </div>
+     </TooltipProvider>
+ 
++    <DemoOwners v-if="summary" />
+     <!-- Collapsible Charts Section -->
+     <div class="space-y-2">
+       <button
+diff --git a/app/components/details/IssuePreview.vue b/app/components/details/IssuePreview.vue
+index d5dc927..87d89a4 100644
+--- a/app/components/details/IssuePreview.vue
++++ b/app/components/details/IssuePreview.vue
+@@ -44,7 +44,7 @@ watch(() => props.issue, async (issue, _, onCleanup) => {
+   attachedMarkdown.value = []
+   if (!issue?.id) return
+   try {
+-    const result = await listAttachments(issue.id)
++    const result = {images:[], markdown:[]}
+     if (stale) return
+     attachedImages.value = result.images
+     attachedMarkdown.value = result.markdown
+@@ -607,9 +607,9 @@ const formatEstimate = (minutes: number) => {
+       </button>
+       <div v-show="isDetailsOpen" class="mt-1 pl-4.5">
+         <div class="grid grid-cols-2 gap-3">
+-          <div>
++          <div class="col-span-2 min-w-0">
+             <h5 class="text-[10px] font-medium text-sky-400 uppercase tracking-wide mb-0.5">{{ t('details.sections.assignee') }}</h5>
+-            <p class="text-xs">{{ issue.assignee || t('details.empty.unassigned') }}</p>
++            <LeaseDemo :row="issue" full />
+           </div>
+ 
+           <div>
+diff --git a/app/components/issues/FilterChips.vue b/app/components/issues/FilterChips.vue
+index ab6b369..5fa9731 100644
+--- a/app/components/issues/FilterChips.vue
++++ b/app/components/issues/FilterChips.vue
+@@ -112,7 +112,7 @@ const hasFilters = computed(
+             <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+             <circle cx="12" cy="7" r="4" />
+           </svg>
+-          {{ assignee }}
++          <span :title="assignee">{{ demoOwner(assignee) }}</span>
+         </span>
+         <svg class="w-2.5 h-2.5 text-muted-foreground group-hover:text-destructive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+           <line x1="18" y1="6" x2="6" y2="18" />
+diff --git a/app/components/issues/IssueTable.vue b/app/components/issues/IssueTable.vue
+index cc565e7..35eaa82 100644
+--- a/app/components/issues/IssueTable.vue
++++ b/app/components/issues/IssueTable.vue
+@@ -634,7 +634,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
+                   </template>
+ 
+                   <template v-else-if="col.id === 'assignee'">
+-                    <span class="text-xs">{{ group.epic.assignee || '-' }}</span>
++<LeaseDemo :row="group.epic" />
+                   </template>
+ 
+                   <IssueDate
+@@ -781,7 +781,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
+                     </template>
+ 
+                     <template v-else-if="col.id === 'assignee'">
+-                      <span class="text-xs">{{ child.assignee || '-' }}</span>
++<LeaseDemo :row="child" />
+                     </template>
+ 
+                     <IssueDate
+@@ -885,7 +885,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
+                   </template>
+ 
+                   <template v-else-if="col.id === 'assignee'">
+-                    <span class="text-xs">{{ issue.assignee || '-' }}</span>
++<LeaseDemo :row="issue" />
+                   </template>
+ 
+                   <IssueDate
+@@ -990,7 +990,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
+               </template>
+ 
+               <template v-else-if="col.id === 'assignee'">
+-                <span class="text-xs">{{ issue.assignee || '-' }}</span>
++<LeaseDemo :row="issue" />
+               </template>
+ 
+               <IssueDate
+diff --git a/app/composables/useCliClient.ts b/app/composables/useCliClient.ts
+index 538b9e1..29a6344 100644
+--- a/app/composables/useCliClient.ts
++++ b/app/composables/useCliClient.ts
+@@ -1,7 +1,7 @@
+ import { readonly, ref } from 'vue'
+ import { initializeCli } from '~/utils/bd-api'
+ 
+-const ready = ref(false)
++const ready = ref(true)
+ const checking = ref(false)
+ const confirmationRequired = ref(false)
+ const error = ref<'saveFailed' | 'unavailable' | 'initFailed' | null>(null)
+diff --git a/app/composables/useColumnConfig.ts b/app/composables/useColumnConfig.ts
+index 440b627..baab9d2 100644
+--- a/app/composables/useColumnConfig.ts
++++ b/app/composables/useColumnConfig.ts
+@@ -3,15 +3,15 @@ import { useProjectStorage } from '~/composables/useProjectStorage'
+ 
+ const defaultColumns: ColumnConfig[] = [
+   { id: 'id', label: 'ID', visible: true, sortable: true },
+-  { id: 'type', label: 'Type', visible: true, sortable: true },
+-  { id: 'labels', label: 'Labels', visible: true, sortable: true },
+-  { id: 'pinned', label: 'Pin', visible: true, sortable: true },
++  { id: 'type', label: 'Type', visible: false, sortable: true },
++  { id: 'labels', label: 'Labels', visible: false, sortable: true },
++  { id: 'pinned', label: 'Pin', visible: false, sortable: true },
+   { id: 'title', label: 'Title', visible: true, sortable: true },
+   { id: 'status', label: 'Status', visible: true, sortable: true },
+-  { id: 'priority', label: 'Priority', visible: true, sortable: true },
++  { id: 'priority', label: 'Priority', visible: false, sortable: true },
+   { id: 'assignee', label: 'Assignee', visible: true, sortable: true },
+-  { id: 'createdAt', label: 'Created', visible: true, sortable: true },
+-  { id: 'updatedAt', label: 'Updated', visible: true, sortable: true },
++  { id: 'createdAt', label: 'Created', visible: false, sortable: true },
++  { id: 'updatedAt', label: 'Updated', visible: false, sortable: true },
+   { id: 'commentCount', label: 'Comments', visible: false, sortable: true },
+ ]
+ 
+diff --git a/app/composables/useTauriWindow.ts b/app/composables/useTauriWindow.ts
+index d120dd1..bf16a57 100644
+--- a/app/composables/useTauriWindow.ts
++++ b/app/composables/useTauriWindow.ts
+@@ -4,7 +4,7 @@ let windowModule: typeof import('@tauri-apps/api/window') | null = null
+ let setTitlePermissionDeniedLogged = false
+ 
+ // Pre-load the Tauri window module
+-if (import.meta.client) {
++if (false) {
+   import('@tauri-apps/api/window').then(mod => {
+     windowModule = mod
+   }).catch(() => {
+diff --git a/app/pages/index.vue b/app/pages/index.vue
+index 79746b6..928ece3 100644
+--- a/app/pages/index.vue
++++ b/app/pages/index.vue
+@@ -150,7 +150,7 @@ const isCurrentProjectExposed = computed(() => {
+ 
+ // Show onboarding when no project is selected (no stored path and no projects)
+ const showOnboarding = computed(() => {
+-  return projects.value.length === 0 && !hasStoredPath.value
++  return false
+ })
+ 
+ // Refs to PathSelector to open folder picker (desktop and mobile)
+@@ -307,7 +307,45 @@ const { start: startPolling, stop: stopPolling } = useAdaptivePolling(
+   },
+ )
+ 
++const summary=useState('summary',()=>true)
++const agents=useState<any[]>('agents',()=>[])
++const holder=useState('slot-demo',()=> '019b65ec-4417-7e55-a628-2848ba0544c9')
++const demoFilter=useState('demo-filter',()=> '')
++watch(demoFilter, value=>{
++  filters.value.assignee=value?[value]:[]
++  if(value && selectedIssue.value?.assignee!==value){
++    const first=issues.value.find(x=>x.assignee===value)
++    if(first) handleSelectIssue(first)
++  }
++})
++watch(()=>filters.value.assignee.slice(), names=>{
++  if(!names.length && demoFilter.value) demoFilter.value=''
++})
+ onMounted(async () => {
++  checkViewport()
++  window.addEventListener('resize', checkViewport)
++  const now='2026-12-21T15:15:00+05:00'
++  const a='019b65c1-8134-73c5-9290-f87d6c6d1de3', b=holder.value, c='019b65c1-8c4b-7788-bb44-8a019b7c9321'
++  filters.value.assignee=[]
++  issues.value=[
++    ['m41','Проверить фильтры',a,'15:41','15:46','Сверить состав списка при смене фильтра.'],
++    ['m42','Собрать изменения в main',b,'15:40','15:45','Дождаться проверок перед слиянием.'],
++    ['m43','Проверить зависимости',a,'15:29','15:34','Проверить список блокирующих задач.'],
++    ['m44','Сверить список Ready',c,'15:41','15:46'],
++    ['m45','Обновить документацию','Мария'],
++    ['m46','Сверить номера версий',b,'15:39','15:44'],
++    ['m47','Проверить поиск по ID',a,'15:40','15:45'],
++    ['m48','Уточнить текст ошибки',c,'15:31','15:36'],
++    ['m49','Обновить перевод','Мария'],
++    ['m50','Проверить экспорт'],['m51','Проверить статусы']
++  ].map(([id,title,assignee,signal,end,description],i)=>({id:'bt-'+id,title,assignee,signal,end,expired:end && end<'15:42',description,priority:i<4?1:2,status:i<8?'in_progress':'open',type:i===0?'bug':'task',labels:[],createdAt:now,updatedAt:now})) as any
++  agents.value=issues.value
++  updateFromPollData({readyIssues:issues.value.slice(8)})
++  isLoading.value=false
++  isLeftSidebarOpen.value=true
++  selectIssue(issues.value[1])
++  isRightSidebarOpen.value=true
++  return
+   // [perf:app_boot] Mark the moment onMounted fires so we can attribute cold-open latency
+   // between (a) mount→first-poll-trigger and (b) first-poll-trigger→first-data-ready.
+   const perfAppBootStart = performance.now()
+@@ -715,7 +753,6 @@ const handleSelectIssue = async (issue: Issue) => {
+     isRightSidebarOpen.value = true
+   }
+   // Then fetch full details (including extended fields) in background
+-  await fetchIssue(issue.id)
+ }
+ 
+ const handleEditIssueFromTable = async (issue: Issue) => {
+@@ -970,30 +1007,19 @@ const handleKpiClick = (kpi: KpiFilter) => {
+ 
+ // Watch filters to refetch issues (only when no active search)
+ // Serialize values to avoid false triggers from deep watch when only search changes
+-watch(
+-  () => JSON.stringify([filters.value.status, filters.value.type, filters.value.priority]),
+-  () => {
+-    // Пропускаем fetchIssues во время смены проекта — фильтры перезагружаются из
+-    // useProjectStorage и триггерят этот watch, но данные уже загружены через fetchPollData.
+-    if (isProjectSwitching.value) return
+-    // Don't refetch if search is active (search ignores filters)
+-    if (!filters.value.search?.trim()) {
+-      // skipNotifications: filters are per-project (persisted) and re-materialize on project switch,
+-      // firing this watch with a full diff between projects. A filter change never implies an issue
+-      // was deleted, so notifications here are never meaningful.
+-      fetchIssues({ skipNotifications: true })
+-    }
+-  }
+-)
+ </script>
+ 
+ <template>
+-  <div class="fixed inset-0 grid grid-rows-[1fr_auto] bg-background">
++  <div class="fixed inset-x-0 top-0 h-10 flex justify-center items-center gap-3 bg-muted text-xs text-foreground border-b border-border">
++    <span class="text-muted-foreground">Демо · 15:42 YEKT</span>
++    <button v-for="(label,i) in ['А · Таблица и карточка','Б · Со сводкой']" :aria-pressed="summary===!!i" :class="summary===!!i?'bg-primary text-primary-foreground':'hover:bg-background'" class="rounded-md px-3 py-1" @click="summary=!!i">{{ label }}</button>
++  </div>
++  <div class="fixed inset-x-0 bottom-0 top-10 grid grid-rows-[1fr_auto] bg-background">
+     <!-- Zoomable content (header + panels) -->
+     <div id="zoomable-content" class="grid overflow-hidden" :class="pollPathWarning ? 'grid-rows-[auto_auto_1fr]' : 'grid-rows-[auto_1fr]'">
+       <!-- Header -->
+       <AppHeader
+-        :project-name="currentProjectName"
++        project-name="tracker-demo"
+         :edit-context="editContext"
+         :edit-id="editId"
+         :show-refresh="!showOnboarding"
+diff --git a/app/utils/demoOwner.ts b/app/utils/demoOwner.ts
+new file mode 100644
+index 0000000..7c68259
+--- /dev/null
++++ b/app/utils/demoOwner.ts
+@@ -0,0 +1,3 @@
++export function demoOwner(name:string) {
++ return /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(name) ? name.slice(0,8)+'…'+name.slice(-4) : name
++}
+\ No newline at end of file
