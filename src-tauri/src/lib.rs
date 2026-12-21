@@ -31,6 +31,7 @@ static LAST_POLL_REVISION: LazyLock<Mutex<HashMap<String, PollRevision>>> =
 
 /// Cached poll result; valid until the database changes or TTL expires.
 struct PollCacheEntry {
+    includes_infra: bool,
     revision: PollRevision,
     raw_open: Vec<BdRawIssue>,
     raw_closed: Vec<BdRawIssue>,
@@ -380,6 +381,10 @@ pub struct BdRawIssue {
     pub issue_type: String,
     pub owner: Option<String>,
     pub assignee: Option<String>,
+    pub heartbeat_at: Option<String>,
+    pub lease_expires_at: Option<String>,
+    #[serde(default)]
+    pub list_incomplete: bool,
     pub labels: Option<Vec<String>>,
     pub created_at: String,
     pub created_by: Option<String>,
@@ -428,6 +433,12 @@ pub struct Issue {
     pub status: String,
     pub priority: String,
     pub assignee: Option<String>,
+    #[serde(rename = "heartbeatAt")]
+    pub heartbeat_at: Option<String>,
+    #[serde(rename = "leaseExpiresAt")]
+    pub lease_expires_at: Option<String>,
+    #[serde(rename = "listIncomplete")]
+    pub list_incomplete: bool,
     pub labels: Vec<String>,
     #[serde(rename = "createdAt")]
     pub created_at: String,
@@ -793,6 +804,9 @@ fn transform_issue(raw: BdRawIssue) -> Issue {
         status: normalize_issue_status(&raw.status),
         priority: priority_to_string(raw.priority),
         assignee: raw.assignee,
+        heartbeat_at: raw.heartbeat_at,
+        lease_expires_at: raw.lease_expires_at,
+        list_incomplete: raw.list_incomplete,
         labels: raw.labels.unwrap_or_default(),
         created_at: raw.created_at,
         updated_at: raw.updated_at,
@@ -951,6 +965,8 @@ fn parse_issues_tolerant(output: &str, context: &str) -> Result<Vec<BdRawIssue>,
     }
 
     if failed_count > 0 {
+        if issues.is_empty() { return Err(format!("[{context}] No valid issues")); }
+        for row in &mut issues { row.list_incomplete = true; }
         log_warn!("[{}] Parsed {} issues, skipped {} malformed entries", context, issues.len(), failed_count);
     }
 
@@ -1012,6 +1028,8 @@ fn parse_issues_jsonl_tolerant(output: &str, context: &str) -> Result<Vec<BdRawI
         log_info!("[{}] skipped {} non-issue records", context, skipped_non_issue);
     }
     if skipped_malformed > 0 {
+        if issues.is_empty() { return Err(format!("[{context}] No valid issues")); }
+        for row in &mut issues { row.list_incomplete = true; }
         log_warn!("[{}] skipped {} malformed lines", context, skipped_malformed);
     }
     log_info!("[{}] parsed {} issues", context, issues.len());
@@ -1941,6 +1959,9 @@ async fn bd_migrate_to_dolt(cwd: Option<String>) -> Result<MigrateResult, String
 /// All data needed for a single poll cycle, fetched in one IPC call.
 #[derive(Debug, Serialize)]
 pub struct PollData {
+    /// Live --include-infra list or its revision-validated in-memory copy, never disk warm-up.
+    #[serde(rename = "includesInfra")]
+    pub includes_infra: bool,
     #[serde(rename = "openIssues")]
     pub open_issues: Vec<Issue>,
     #[serde(rename = "closedIssues")]
@@ -2122,6 +2143,7 @@ async fn bd_poll_data(cwd: Option<String>) -> Result<PollData, String> {
 
             if unchanged && ttl_ok {
                 // Cache hit — serve from memory, zero bd spawns
+                let includes_infra = entry.includes_infra;
                 let raw_open  = entry.raw_open.clone();
                 let raw_closed = entry.raw_closed.clone();
                 let raw_ready  = entry.raw_ready.clone();
@@ -2134,6 +2156,7 @@ async fn bd_poll_data(cwd: Option<String>) -> Result<PollData, String> {
                 let t_transform = std::time::Instant::now();
                 let ready_count = raw_ready.len();
                 let result = PollData {
+                    includes_infra,
                     open_issues:   raw_open.into_iter().map(transform_issue).collect(),
                     closed_issues: raw_closed.into_iter().map(transform_issue).collect(),
                     ready_issues: Some(raw_ready.into_iter().map(transform_issue).collect()),
@@ -2170,9 +2193,12 @@ async fn bd_poll_data(cwd: Option<String>) -> Result<PollData, String> {
     let mut spawn_ms: u128 = 0;
     let mut parse_ms: u128 = 0;
 
+    let mut includes_infra = false;
     let (raw_open, raw_closed) = if supports_list_all_flag() {
         let t_spawn = std::time::Instant::now();
-        let all_output = execute_bd("list", &all_issue_args(), cwd_ref)?;
+        let args = all_issue_args();
+        includes_infra = args.iter().any(|arg| arg == "--include-infra");
+        let all_output = execute_bd("list", &args, cwd_ref)?;
         spawn_ms += t_spawn.elapsed().as_millis();
 
         let t_parse = std::time::Instant::now();
@@ -2212,6 +2238,7 @@ async fn bd_poll_data(cwd: Option<String>) -> Result<PollData, String> {
         Ok(ready) => ready,
         // Keep the list available but never cache a failed readiness query as an empty result.
         Err(error) => return Ok(PollData {
+            includes_infra,
             open_issues: raw_open.into_iter().map(transform_issue).collect(),
             closed_issues: raw_closed.into_iter().map(transform_issue).collect(),
             ready_issues: None,
@@ -2227,6 +2254,7 @@ async fn bd_poll_data(cwd: Option<String>) -> Result<PollData, String> {
         let mut memo = POLL_MEMO.lock().unwrap();
         memo.insert(working_dir.clone(), PollCacheEntry {
             revision,
+            includes_infra,
             raw_open: raw_open.clone(),
             raw_closed: raw_closed.clone(),
             raw_ready: raw_ready.clone(),
@@ -2255,6 +2283,7 @@ async fn bd_poll_data(cwd: Option<String>) -> Result<PollData, String> {
     let issues_count = raw_open.len() + raw_closed.len() + raw_ready.len();
     let t_transform = std::time::Instant::now();
     let result = PollData {
+        includes_infra,
         open_issues:   raw_open.into_iter().map(transform_issue).collect(),
         closed_issues: raw_closed.into_iter().map(transform_issue).collect(),
         ready_issues: Some(raw_ready.into_iter().map(transform_issue).collect()),
@@ -2327,11 +2356,50 @@ async fn bd_poll_data_cached(cwd: String) -> Result<Option<PollData>, String> {
         cache.ready_issues.len()
     );
     Ok(Some(PollData {
+        includes_infra: false,
         open_issues: cache.open_issues.into_iter().map(transform_issue).collect(),
         closed_issues: cache.closed_issues.into_iter().map(transform_issue).collect(),
         ready_issues: Some(cache.ready_issues.into_iter().map(transform_issue).collect()),
         ready_error: None,
     }))
+}
+
+/// Only a confirmed holder can be used as an assignee filter.
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(tag = "state", rename_all = "lowercase")]
+enum MergeSlot {
+    Missing,
+    Free,
+    Held { holder: String },
+}
+
+fn parse_merge_slot(output: &str) -> Result<MergeSlot, String> {
+    use serde_json::Value;
+    let value: Value = serde_json::from_str(output).map_err(|e| e.to_string())?;
+    if !value["id"].as_str().is_some_and(|id| id.ends_with("-merge-slot")) {
+        return Err("Invalid merge slot ID".into());
+    }
+    match (value["available"].as_bool(), value.get("holder"), value.get("error")) {
+        (Some(false), None, Some(Value::String(e))) if e == "not found" => Ok(MergeSlot::Missing),
+        (Some(true), Some(Value::Null), None) => Ok(MergeSlot::Free),
+        (Some(false), Some(Value::String(holder)), None) if !holder.trim().is_empty() => {
+            Ok(MergeSlot::Held { holder: holder.clone() })
+        }
+        _ => Err("Invalid merge slot response".into()),
+    }
+}
+
+#[tauri::command]
+async fn bd_merge_slot(cwd: String) -> Result<MergeSlot, String> {
+    let expected = poll_beads_dir(&cwd)?.canonicalize().map_err(|e| e.to_string())?;
+    let context: serde_json::Value = serde_json::from_str(&execute_bd("context", &[], Some(&cwd))?)
+        .map_err(|e| e.to_string())?;
+    let actual = context["beads_dir"].as_str().map(PathBuf::from)
+        .filter(|path| path.is_absolute()).and_then(|path| path.canonicalize().ok());
+    if actual.as_ref() != Some(&expected) || context.get("error").is_some() {
+        return Err("Cannot confirm merge slot project".into());
+    }
+    parse_merge_slot(&execute_bd("merge-slot check", &[], Some(&cwd))?)
 }
 
 fn poll_project(cwd: Option<String>) -> Result<String, String> {
@@ -4831,6 +4899,7 @@ pub fn run() {
             bd_reset_mtime,
             bd_poll_data,
             bd_poll_data_cached,
+            bd_merge_slot,
             bd_list,
             bd_count,
             bd_ready,
@@ -5122,6 +5191,8 @@ exec "$BD_TEST_BINARY" "$@"
             assert!(!bd_check_needs_migration(cwd.clone()).await.unwrap().needs_migration);
             let data = bd_poll_data(cwd.clone()).await.unwrap();
             assert!(data.open_issues.iter().any(|issue| issue.title == "redirected issue"));
+            assert!(data.includes_infra);
+            assert!(bd_poll_data(cwd.clone()).await.unwrap().includes_infra);
             assert_eq!(bd_sync(cwd.clone()).await.unwrap_err(), "SYNC_REDIRECT_UNAVAILABLE");
             assert!(!check_refs_migration(cwd.clone()).await.unwrap().needs_migration);
             assert!(!dir.join(".migrated-attachments").exists());
@@ -5698,6 +5769,41 @@ exit 1
     // apply_list_filters
     // -------------------------------------------------------------------------
 
+    #[test]
+    fn merge_slot_requires_consistent_check_results() {
+        let check = |fields: &str| parse_merge_slot(&format!(r#"{{"id":"a-merge-slot",{fields}}}"#));
+        assert_eq!(check(r#""available":false,"error":"not found""#), Ok(MergeSlot::Missing));
+        assert_eq!(check(r#""available":true,"holder":null"#), Ok(MergeSlot::Free));
+        assert_eq!(check(r#""available":false,"holder":"A""#), Ok(MergeSlot::Held { holder: "A".into() }));
+        for fields in [r#""available":true,"holder":"A""#, r#""available":false,"holder":" ""#,
+            r#""available":false,"error":"denied""#, r#""available":false"#] {
+            assert!(check(fields).is_err());
+        }
+        assert!(parse_merge_slot("{}").is_err());
+        assert!(tauri::async_runtime::block_on(bd_merge_slot(".".into())).is_err());
+    }
+
+    #[test]
+    fn incomplete_owner_list_is_not_a_confirmed_total() {
+        let bad = r#"{"issue_type":"task","id":"broken"}"#;
+        let output = format!("[{},{}]", make_issue_line("a"), bad);
+        let parsed = parse_issues_tolerant(&output, "test").unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert!(transform_issue(parsed[0].clone()).list_incomplete);
+        assert!(parse_issues_tolerant(&format!("[{bad}]"), "test").is_err());
+    }
+
+    #[test]
+    fn old_cached_issue_and_fresh_claim() {
+        let mut row: BdRawIssue = serde_json::from_str(&make_issue_line("a")).unwrap();
+        assert!(transform_issue(row.clone()).lease_expires_at.is_none());
+        row.heartbeat_at = Some("2026-01-02T03:04:05Z".into());
+        row.lease_expires_at = Some("2026-01-02T03:09:05Z".into());
+        let issue = serde_json::to_value(transform_issue(row)).unwrap();
+        assert_eq!(issue["heartbeatAt"], "2026-01-02T03:04:05Z");
+        assert_eq!(issue["leaseExpiresAt"], "2026-01-02T03:09:05Z");
+    }
+
     fn make_raw_issue(id: &str, status: &str, issue_type: &str, priority: i32, assignee: Option<&str>) -> BdRawIssue {
         BdRawIssue {
             id: id.to_string(),
@@ -5708,6 +5814,9 @@ exit 1
             issue_type: issue_type.to_string(),
             owner: None,
             assignee: assignee.map(|s| s.to_string()),
+            heartbeat_at: None,
+            lease_expires_at: None,
+            list_incomplete: false,
             labels: None,
             created_at: "2024-01-01T00:00:00Z".to_string(),
             created_by: None,
@@ -5823,6 +5932,9 @@ exit 1
             issue_type: "task".to_string(),
             owner: None,
             assignee: None,
+            heartbeat_at: None,
+            lease_expires_at: None,
+            list_incomplete: false,
             labels: None,
             created_at: "2024-01-01T00:00:00Z".to_string(),
             created_by: None,

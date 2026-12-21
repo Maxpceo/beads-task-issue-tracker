@@ -22,6 +22,8 @@ import {
 } from '~/components/ui/tooltip'
 import { isIssueBlocked } from '~/utils/issue-helpers'
 import { useNow } from '@vueuse/core'
+import { useOwnerDisplay } from '~/composables/useOwnerDisplay'
+import { leaseState } from '~/utils/owners'
 import IssueDate from './IssueDate.vue'
 import { createIssueDateFormatter } from '~/utils/date-format'
 import { useIssueTableLayout } from '~/composables/useIssueTableLayout'
@@ -31,6 +33,13 @@ import { scrollBehavior } from '~/utils/motion'
 
 const { t } = useI18n()
 const { locale } = useLocale()
+const { now: claimNow, label: ownerLabel } = useOwnerDisplay()
+const claimClock = computed(() => new Intl.DateTimeFormat(locale.value, { hour: '2-digit', minute: '2-digit' }))
+function leaseText(issue: Issue) {
+  const state = leaseState(issue, claimNow.value)
+  if (state === 'unknown') return t('owners.unknown')
+  return t(`owners.${state}`, { time: claimClock.value.format(Date.parse(issue.leaseExpiresAt!)) })
+}
 
 const columnLabel = (colId: string, fallback: string) => {
   const key = `issues.columns.${colId}`
@@ -634,7 +643,13 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                   </template>
 
                   <template v-else-if="col.id === 'assignee'">
-                    <span class="text-xs">{{ group.epic.assignee || '-' }}</span>
+                    <div v-if="group.epic.assignee?.trim()" class="whitespace-normal text-xs leading-tight text-foreground" :title="group.epic.assignee">
+                      <div class="break-all font-mono">{{ ownerLabel(group.epic.assignee) }}</div>
+                      <div class="text-[11px]" :class="leaseState(group.epic, claimNow) === 'expired' ? 'text-amber-800 dark:text-amber-400' : 'text-foreground'">
+                        {{ leaseText(group.epic) }}
+                      </div>
+                    </div>
+                    <span v-else>—</span>
                   </template>
 
                   <IssueDate
@@ -781,7 +796,13 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                     </template>
 
                     <template v-else-if="col.id === 'assignee'">
-                      <span class="text-xs">{{ child.assignee || '-' }}</span>
+                      <div v-if="child.assignee?.trim()" class="whitespace-normal text-xs leading-tight text-foreground" :title="child.assignee">
+                        <div class="break-all font-mono">{{ ownerLabel(child.assignee) }}</div>
+                        <div class="text-[11px]" :class="leaseState(child, claimNow) === 'expired' ? 'text-amber-800 dark:text-amber-400' : 'text-foreground'">
+                          {{ leaseText(child) }}
+                        </div>
+                      </div>
+                      <span v-else>—</span>
                     </template>
 
                     <IssueDate
@@ -885,7 +906,13 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                   </template>
 
                   <template v-else-if="col.id === 'assignee'">
-                    <span class="text-xs">{{ issue.assignee || '-' }}</span>
+                    <div v-if="issue.assignee?.trim()" class="whitespace-normal text-xs leading-tight text-foreground" :title="issue.assignee">
+                      <div class="break-all font-mono">{{ ownerLabel(issue.assignee) }}</div>
+                      <div class="text-[11px]" :class="leaseState(issue, claimNow) === 'expired' ? 'text-amber-800 dark:text-amber-400' : 'text-foreground'">
+                        {{ leaseText(issue) }}
+                      </div>
+                    </div>
+                    <span v-else>—</span>
                   </template>
 
                   <IssueDate
@@ -990,7 +1017,13 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
               </template>
 
               <template v-else-if="col.id === 'assignee'">
-                <span class="text-xs">{{ issue.assignee || '-' }}</span>
+                <div v-if="issue.assignee?.trim()" class="whitespace-normal text-xs leading-tight text-foreground" :title="issue.assignee">
+                  <div class="break-all font-mono">{{ ownerLabel(issue.assignee) }}</div>
+                  <div class="text-[11px]" :class="leaseState(issue, claimNow) === 'expired' ? 'text-amber-800 dark:text-amber-400' : 'text-foreground'">
+                    {{ leaseText(issue) }}
+                  </div>
+                </div>
+                <span v-else>—</span>
               </template>
 
               <IssueDate

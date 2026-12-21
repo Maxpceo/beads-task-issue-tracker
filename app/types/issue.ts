@@ -51,6 +51,9 @@ export interface Issue {
   status: IssueStatus
   priority: IssuePriority
   assignee?: string
+  heartbeatAt?: string | null
+  leaseExpiresAt?: string | null
+  listIncomplete?: boolean
   labels: string[]
   createdAt: string
   updatedAt: string

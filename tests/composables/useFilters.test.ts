@@ -78,6 +78,19 @@ describe('useFilters (integration)', () => {
     localStorage.setItem('beads:path', JSON.stringify(PROJECT_A))
   })
 
+  it('selects one full owner instead of a previous search and resets explicitly', async () => {
+    const { useFilters } = await importFresh()
+    const { filters, selectAssignee, toggleAssignee, setSearch, clearFilters } = useFilters()
+    toggleAssignee('owner')
+    setSearch('other')
+    selectAssignee('owner-1')
+    expect(filters.value.assignee).toEqual(['owner-1'])
+    expect(filters.value.search).toBe('')
+    expect(filters.value.status).toContain('closed')
+    clearFilters()
+    expect(filters.value.assignee).toEqual([])
+  })
+
   it('fresh install: status defaults to workflow view, other fields empty', async () => {
     const { useFilters } = await importFresh()
     const { filters } = useFilters()

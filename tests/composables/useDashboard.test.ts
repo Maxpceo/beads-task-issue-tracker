@@ -14,6 +14,7 @@ vi.mock('~/composables/useBeadsPath', () => ({
 }))
 
 vi.mock('~/utils/bd-api', () => ({
+  bdMergeSlot: vi.fn(),
   bdReady: vi.fn().mockResolvedValue([]),
   logFrontend: vi.fn().mockReturnValue(Promise.resolve()),
 }))
@@ -25,7 +26,7 @@ const exclusions = ref<ExclusionFilters>({ status: [], priority: [], type: [], l
 vi.mock('~/composables/useStatuses', () => ({ useStatuses: () => ({ statuses }) }))
 vi.mock('~/composables/useExclusionFilters', () => ({ useExclusionFilters: () => ({ exclusions }) }))
 
-import { bdReady, logFrontend } from '~/utils/bd-api'
+import { bdMergeSlot, bdReady, logFrontend } from '~/utils/bd-api'
 import { computeStatsFromIssues, filterIssues } from '~/utils/issue-helpers'
 
 const { useDashboard } = await import('~/composables/useDashboard')
@@ -51,9 +52,55 @@ describe('useDashboard', () => {
     statuses.value = []
     exclusions.value = { status: [], priority: [], type: [], labels: [], assignee: [] }
     vi.mocked(bdReady).mockReset()
+    vi.mocked(bdMergeSlot).mockReset()
     useDashboard(ref([])).clearStats()
     vi.mocked(logFrontend).mockClear()
     vi.mocked(computeStatsFromIssues).mockClear()
+  })
+
+  it('only skips checks for a confirmed missing slot on complete infrastructure lists', async () => {
+    const dashboard = useDashboard(ref([]))
+    const poll = { includesInfra: true, openIssues: [makeIssue('a')], closedIssues: [] }
+    vi.mocked(bdMergeSlot).mockResolvedValue({ state: 'missing' })
+    await dashboard.refreshSlot(poll)
+    await dashboard.refreshSlot(poll)
+    expect(bdMergeSlot).toHaveBeenCalledTimes(1)
+    await dashboard.refreshSlot({ ...poll, includesInfra: false })
+    await dashboard.refreshSlot({ ...poll, openIssues: [{ ...makeIssue('a'), listIncomplete: true }] })
+    expect(bdMergeSlot).toHaveBeenCalledTimes(3)
+    exclusions.value.labels = ['gt:slot']
+    vi.mocked(bdMergeSlot).mockResolvedValueOnce({ state: 'held', holder: 'real' })
+    await dashboard.refreshSlot({ ...poll, openIssues: [{ ...makeIssue('a-merge-slot'), labels: ['gt:slot'], assignee: 'wrong' }] })
+    expect(dashboard.holder.value).toBe('real')
+    await dashboard.refreshSlot(poll)
+    expect(dashboard.slot.value.state).toBe('missing')
+    beadsPathRef.value = '/proj/B'
+    await dashboard.refreshSlot(poll)
+    expect(bdMergeSlot).toHaveBeenCalledTimes(6)
+  })
+
+  it('excludes system and hidden issues before grouping owners', () => {
+    const rows = [makeIssue('a'), { ...makeIssue('b'), type: 'gate' }, { ...makeIssue('slot'), labels: ['gt:slot'] }]
+    exclusions.value.labels = ['gt:slot']
+    const dashboard = useDashboard(ref(rows))
+    dashboard.updateFromPollData({ readyIssues: [] })
+    expect(dashboard.visibleIssues.value?.map(row => row.id)).toEqual(['a'])
+  })
+
+  it('ignores a late slot after A→B→A and distinguishes a refusal from absence', async () => {
+    const pending = makeDeferred<{ state: 'held'; holder: string }>()
+    vi.mocked(bdMergeSlot).mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ state: 'missing' }).mockRejectedValueOnce('denied')
+    const dashboard = useDashboard(ref([]))
+    const old = dashboard.refreshSlot()
+    beadsPathRef.value = '/proj/B'
+    beadsPathRef.value = '/proj/A'
+    pending.resolve({ state: 'held', holder: 'other' })
+    await old
+    expect(dashboard.holder.value).toBeUndefined()
+    await dashboard.refreshSlot()
+    expect(dashboard.slot.value.state).toBe('missing')
+    await dashboard.refreshSlot()
+    expect(dashboard.slot.value.state).toBe('error')
   })
 
   it('uses the late project catalog for KPI counts, the sidebar and the filtered list without another poll', () => {

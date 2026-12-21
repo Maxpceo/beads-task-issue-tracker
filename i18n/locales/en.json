@@ -1,4 +1,27 @@
 {
+  "owners": {
+    "title": "Assignees",
+    "partial": "Partial data",
+    "slot": "Merge Slot",
+    "missing": "Not found",
+    "free": "Free",
+    "loading": "Checking…",
+    "error": "Check failed",
+    "tasks": "Tasks: {count}",
+    "expiredCount": "Expired claims: {count} of {total}",
+    "unknownCount": "No claim data: {count}",
+    "valid": "All claims valid",
+    "hint": "Select an assignee to see their tasks.",
+    "expired": "Expired at {time}",
+    "until": "Until {time}",
+    "unknown": "No data",
+    "copy": "Copy full assignee",
+    "copied": "Copied",
+    "copyFailed": "Copy failed",
+    "holds": "Assignee holds Merge Slot",
+    "heartbeat": "Last heartbeat",
+    "claim": "Task claim"
+  },
   "cliStartup": {
     "title": "Beads CLI required",
     "legacy": "Tracker no longer supports br",

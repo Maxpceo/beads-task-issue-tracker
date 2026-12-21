@@ -110,6 +110,11 @@ export function useFilters(showingReady?: Ref<boolean>) {
     filters.value.labels = []
   }
 
+  const selectAssignee = (name: string) => {
+    setAllFilters()
+    filters.value.assignee = [name]
+  }
+
   const isOnlyActive = computed(() => !showingReady?.value && isStatusSetEqual(filters.value.status, wipStatuses.value))
 
   const toggleOnlyActive = () => {
@@ -141,6 +146,7 @@ export function useFilters(showingReady?: Ref<boolean>) {
     toggleType,
     togglePriority,
     toggleAssignee,
+    selectAssignee,
     setSearch,
     toggleLabelFilter,
     clearFilters,

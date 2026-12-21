@@ -1,6 +1,6 @@
-import { computed, ref, type Ref } from 'vue'
+import { computed, ref, watch, type Ref } from 'vue'
 import { isSystemIssueType, type Issue, type DashboardStats } from '~/types/issue'
-import { bdReady, logFrontend, type PollData } from '~/utils/bd-api'
+import { bdMergeSlot, type MergeSlot, bdReady, logFrontend, type PollData } from '~/utils/bd-api'
 import { applyExclusions, computeStatsFromIssues, isIssueBlocked } from '~/utils/issue-helpers'
 import { computeInProgressKpiStatuses } from '~/utils/workflow-statuses'
 import { useBeadsPath } from '~/composables/useBeadsPath'
@@ -18,6 +18,31 @@ export function useDashboard(issues: Ref<Issue[]>) {
   const { beadsPath } = useBeadsPath()
   const { exclusions } = useExclusionFilters()
   const { statuses } = useStatuses()
+
+  const slot = ref<MergeSlot | { state: 'loading' | 'error' }>({ state: 'loading' })
+  const holder = computed(() => slot.value.state === 'held' ? slot.value.holder : undefined)
+  let slotRequest = 0
+  watch(beadsPath, () => {
+    slotRequest++
+    slot.value = { state: 'loading' }
+  }, { flush: 'sync' })
+
+  const refreshSlot = async (poll?: Pick<PollData, 'includesInfra' | 'openIssues' | 'closedIssues'>) => {
+    const request = ++slotRequest
+    // Never infer the holder from list data. Only reuse a confirmed absence
+    // while the fresh list (before exclusions) has no candidate or parse gaps.
+    if (slot.value.state === 'missing' && poll?.includesInfra) {
+      const needsCheck = (row: Issue) => row.listIncomplete || row.id.endsWith('-merge-slot') || row.labels?.includes('gt:slot')
+      if (!poll.openIssues.some(needsCheck) && !poll.closedIssues.some(needsCheck)) return
+    }
+    const path = beadsPath.value
+    try {
+      const result = await bdMergeSlot(path)
+      if (request === slotRequest && path === beadsPath.value) slot.value = result
+    } catch {
+      if (request === slotRequest && path === beadsPath.value) slot.value = { state: 'error' }
+    }
+  }
 
   const current = computed(() => snapshot.value?.path === beadsPath.value ? snapshot.value : null)
   const error = computed(() => current.value?.readyError ?? null)
@@ -69,6 +94,10 @@ export function useDashboard(issues: Ref<Issue[]>) {
 
   return {
     stats,
+    visibleIssues,
+    slot,
+    holder,
+    refreshSlot,
     readyIssues,
     inProgressIssues,
     blockedIssues,

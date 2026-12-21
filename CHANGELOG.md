@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Filter by full assignee from the dashboard or Merge Slot holder. The table shows each task’s claim expiry, and details show its heartbeat, expiry and copyable assignee.
+
 ### Changed
 
 - Tracker now uses only `bd`. Profiles that selected `br` stay closed until you explicitly choose `bd`. Attachment migration requires separate confirmation; existing full-ID folders remain usable if you defer it.

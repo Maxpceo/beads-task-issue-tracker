@@ -243,6 +243,116 @@ describe('fetchPollData — stale-path guard', () => {
     vi.mocked(logFrontend).mockClear()
   })
 
+  it('refreshes claim fields independently of updatedAt through cache, poll and list', async () => {
+    const state = useIssues()
+    const row = { ...makeIssue('a'), assignee: 'alice' }
+    state.applyWarmUpSnapshot({ issues: [row], readyIssues: [] })
+    expect(state.listIncomplete.value).toBe(true)
+    state.selectIssue({ ...row, workingNotes: 'detail' })
+    const claim = { ...row, heartbeatAt: '2026-02-01T10:00:00Z', leaseExpiresAt: '2026-02-01T10:05:00Z' }
+    vi.mocked(bdPollData).mockResolvedValueOnce({ openIssues: [claim], closedIssues: [], readyIssues: [] })
+    await state.fetchPollData()
+    expect(state.issues.value[0]).toMatchObject(claim)
+    expect(state.selectedIssue.value).toMatchObject({ ...claim, workingNotes: 'detail' })
+    expect(state.listIncomplete.value).toBe(false)
+    vi.mocked(bdList).mockResolvedValueOnce([{ ...claim, leaseExpiresAt: null, listIncomplete: true }])
+    await state.fetchIssues()
+    expect(state.issues.value[0]?.leaseExpiresAt).toBe(claim.leaseExpiresAt)
+    expect(state.selectedIssue.value?.leaseExpiresAt).toBe(claim.leaseExpiresAt)
+    expect(state.listIncomplete.value).toBe(true)
+    vi.mocked(bdList).mockResolvedValueOnce([{ ...row, leaseExpiresAt: null, heartbeatAt: null }])
+    await state.fetchIssues()
+    expect(state.issues.value[0]?.leaseExpiresAt).toBeNull()
+    expect(state.selectedIssue.value?.leaseExpiresAt).toBeNull()
+    expect(state.listIncomplete.value).toBe(false)
+  })
+
+  it('keeps searchable comments on heartbeat-only polls but not after revision or count changes', async () => {
+    const state = useIssues()
+    const row = { ...makeIssue('a'), assignee: 'alice', commentCount: 1 }
+    const comments = [{ id: 'c', author: 'Lab', content: 'searchable', createdAt: row.createdAt }]
+    for (const change of [{}, { updatedAt: '2026-02-01T10:00:00Z' }, { commentCount: 0 }]) {
+      state.issues.value = [{ ...row, comments }]
+      vi.mocked(bdPollData).mockResolvedValueOnce({
+        openIssues: [{ ...row, ...change, heartbeatAt: '2026-02-01T10:05:00Z', commentsIncomplete: true }],
+        closedIssues: [], readyIssues: [],
+      })
+      await state.fetchPollData()
+      expect(state.issues.value[0]?.comments).toEqual(Object.keys(change).length ? [] : comments)
+    }
+  })
+
+  it('preserves partial claim data only for the same assignee', async () => {
+    const state = useIssues()
+    const row = { ...makeIssue('a'), assignee: 'alice', listIncomplete: true }
+    const claim = { heartbeatAt: '2026-02-01T10:00:00Z', leaseExpiresAt: '2026-02-01T10:05:00Z' }
+    state.issues.value = [{ ...row, ...claim }]
+    state.selectIssue({ ...row, ...claim })
+    for (const assignee of ['alice', 'bob']) {
+      vi.mocked(bdPollData).mockResolvedValueOnce({ openIssues: [{ ...row, assignee }], closedIssues: [], readyIssues: [] })
+      await state.fetchPollData()
+      for (const issue of [state.issues.value[0], state.selectedIssue.value]) {
+        expect(issue?.heartbeatAt).toBe(assignee === 'alice' ? claim.heartbeatAt : undefined)
+        expect(issue?.leaseExpiresAt).toBe(assignee === 'alice' ? claim.leaseExpiresAt : undefined)
+      }
+    }
+  })
+
+  it.each(['poll', 'list'])('skips transitions on a partial %s and its recovery only', async source => {
+    const state = useIssues()
+    const rows = [makeIssue('a'), makeIssue('b'), makeIssue('c')]
+    const load = async (issues: Issue[]) => {
+      if (source === 'poll') {
+        vi.mocked(bdPollData).mockResolvedValueOnce({ openIssues: issues, closedIssues: [], readyIssues: [] })
+        await state.fetchPollData()
+      } else {
+        vi.mocked(bdList).mockResolvedValueOnce(issues)
+        await state.fetchIssues()
+      }
+    }
+    await load(rows)
+    notifySuccessMock.mockClear()
+    await load(rows.slice(1).map(row => ({ ...row, listIncomplete: true })))
+    await load(rows)
+    expect(notifySuccessMock).not.toHaveBeenCalled()
+    expect(state.newlyAddedIds.value.size).toBe(0)
+    await load(rows.slice(1))
+    expect(notifySuccessMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores a late poll after a newer manual read and preserves a claim on sparse show', async () => {
+    const state = useIssues()
+    const stale = makeDeferred<PollData>()
+    vi.mocked(bdPollData).mockReturnValueOnce(stale.promise)
+    const poll = state.fetchPollData()
+    const row = { ...makeIssue('a'), assignee: 'alice', leaseExpiresAt: '2026-02-01T10:00:00Z' }
+    vi.mocked(bdList).mockResolvedValueOnce([row])
+    await state.fetchIssues()
+    stale.resolve({ openIssues: [makeIssue('a')], closedIssues: [], readyIssues: [] })
+    expect(await poll).toBeNull()
+    vi.mocked(bdShow).mockResolvedValueOnce({ ...makeIssue('a'), assignee: 'alice' })
+    await state.fetchIssue('a')
+    expect(state.selectedIssue.value?.leaseExpiresAt).toBe(row.leaseExpiresAt)
+    expect(state.issues.value[0]?.leaseExpiresAt).toBe(row.leaseExpiresAt)
+  })
+
+  it('does not let a late show replace a fresher claim or another ID', async () => {
+    const state = useIssues()
+    const row = { ...makeIssue('a'), assignee: 'alice' }
+    state.selectIssue(row)
+    const show = makeDeferred<Issue>()
+    vi.mocked(bdShow).mockReturnValueOnce(show.promise)
+    const delayed = state.fetchIssue('a')
+    vi.mocked(bdPollData).mockResolvedValueOnce({ openIssues: [{ ...row, assignee: 'bob' }], closedIssues: [], readyIssues: [] })
+    await state.fetchPollData()
+    show.resolve({ ...makeIssue('a'), assignee: 'alice' })
+    await delayed
+    expect(state.selectedIssue.value?.assignee).toBe('bob')
+    vi.mocked(bdShow).mockResolvedValueOnce(makeIssue('b'))
+    await state.fetchIssue('a')
+    expect(state.selectedIssue.value?.id).toBe('a')
+  })
+
   it('counts all epic children in Ready without restoring an unready parent', () => {
     const { issues, readyOnly, dashboard, groupedIssues } = useIssues()
     const epic = { ...makeIssue('epic'), type: 'epic' }

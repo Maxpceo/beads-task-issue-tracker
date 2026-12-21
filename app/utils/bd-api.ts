@@ -372,11 +372,21 @@ export async function bdResetMtime(path?: string): Promise<void> {
  * Replaces 3 separate IPC calls for lower overhead.
  */
 export interface PollData {
+  /** Includes infrastructure in a live list or its revision-validated memory copy. */
+  includesInfra?: boolean
   openIssues: Issue[]
   closedIssues: Issue[]
   /** null + readyError means the list succeeded but readiness could not be determined. */
   readyIssues: Issue[] | null
   readyError?: string
+}
+
+export type MergeSlot = { state: 'missing' | 'free' } | { state: 'held'; holder: string }
+
+/** Read only; the backend verifies the selected database before checking the slot. */
+export async function bdMergeSlot(cwd: string): Promise<MergeSlot> {
+  if (!isTauri() || isProbeEnabled()) throw new Error('IPC_UNAVAILABLE')
+  return invoke<MergeSlot>('bd_merge_slot', { cwd })
 }
 
 export async function bdPollData(path?: string): Promise<PollData> {

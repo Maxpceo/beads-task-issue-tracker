@@ -5,6 +5,8 @@ import { REVIEW_CHAIN_STATUSES, computeInProgressKpiStatuses, computeFrozenKpiSt
 import { logFrontend } from '~/utils/bd-api'
 import { useProjectProfile } from '~/composables/useProjectProfile'
 import { setLocalWriteNotifier, isProjectSwitching, beginProjectSwitch, endProjectSwitch } from '~/composables/useIssues'
+import { provideOwnerDisplay } from '~/composables/useOwnerDisplay'
+import { groupOwners } from '~/utils/owners'
 import { watchDebounced } from '@vueuse/core'
 import CommandPalette from '~/components/CommandPalette.vue'
 
@@ -66,6 +68,7 @@ useGlobalShortcuts()
 const { projects } = useProjects()
 const {
   issues,
+  listIncomplete,
   dashboard,
   readyOnly,
   showingReady,
@@ -100,8 +103,11 @@ const {
   clearIssues,
   newlyAddedIds,
 } = useIssues()
-const { filters, listFilters, workflowStatuses, allStatuses, isOnlyActive, toggleOnlyActive, toggleStatus, toggleType, togglePriority, toggleAssignee, clearFilters, setStatusFilter, setAllFilters, setSearch, toggleLabelFilter } = useFilters(showingReady)
+const { filters, listFilters, workflowStatuses, allStatuses, isOnlyActive, toggleOnlyActive, toggleStatus, toggleType, togglePriority, toggleAssignee, selectAssignee, clearFilters, setStatusFilter, setAllFilters, setSearch, toggleLabelFilter } = useFilters(showingReady)
 const { stats, readyIssues, error: readyError, inProgressIssues, blockedIssues, fetchStats, updateFromPollData, clearStats } = dashboard
+const { slot, holder, visibleIssues, refreshSlot } = dashboard
+const claimNow = provideOwnerDisplay(issues, readyIssues, selectedIssue, holder)
+const owners = computed(() => groupOwners(visibleIssues.value ?? [], claimNow.value))
 const { check: checkForUpdates, startPeriodicCheck, stopPeriodicCheck } = useUpdateChecker()
 const { showDebugPanel, showSettingsDialog } = useAppMenu()
 const { needsRepair, affectedProject, isRepairing, repairError, repairProgress, repair: repairDatabase, repairAll, dismiss: dismissRepair } = useRepairDatabase()
@@ -237,14 +243,17 @@ const pollForChanges = async () => {
     const path = beadsPath.value && beadsPath.value !== '.' ? beadsPath.value : undefined
 
     // Layer 4: Check filesystem mtime first — skip if fast check already detected change
+    let retryReadyOnly = false
     // Retry a failed Ready query on the scheduled poll, not on every filesystem check.
-    if (!skipMtimeCheck && !readyError.value) {
+    if (!skipMtimeCheck) {
+      const generation = pathChangeGeneration
       const changed = await checkPollChanged(path)
+      if (generation !== pathChangeGeneration) return
       recordMtimeCheck(changed)
       logFrontend('debug', `[poll] mtime changed=${changed}`).catch(() => {})
-      if (!changed) {
-        // Nothing changed on disk — skip entire poll cycle
-        return
+      if (!changed && !skipMtimeCheck) {
+        if (!readyError.value) return
+        retryReadyOnly = true
       }
     }
     skipMtimeCheck = false
@@ -255,6 +264,7 @@ const pollForChanges = async () => {
     // Update dashboard from pre-fetched data (no extra API call)
     if (readyData) {
       updateFromPollData(readyData)
+      if (!retryReadyOnly) void refreshSlot(readyData)
       logFrontend('debug', `[poll] applied, issuesCount=${issues.value.length}`).catch(() => {})
     }
 
@@ -325,6 +335,7 @@ onMounted(async () => {
   if (!showOnboarding.value) {
     // Do not let ordinary project reads bypass the migration dialog.
     const initialPath = beadsPath.value
+    const bootGeneration = pathChangeGeneration
     const migrationNeeded = await checkMigrationNeeded()
     if (initialPath !== beadsPath.value) return
     if (!migrationNeeded) {
@@ -349,11 +360,11 @@ onMounted(async () => {
 
       // Stale-while-revalidate: try to prefill UI from the on-disk PollData snapshot
       // before the (slow) cold bd subprocess starts. Same pattern as handlePathChange.
-      // No generation guard needed here — onMounted runs once with no concurrent caller.
       let warmedFromCache = false
       const tWarmup = performance.now()
       try {
         const snapshot = await warmUpFromCache(beadsPath.value)
+        if (bootGeneration !== pathChangeGeneration || initialPath !== beadsPath.value) return
         if (snapshot) {
           const cachedReady = applyWarmUpSnapshot(snapshot)
           updateFromPollData(cachedReady)
@@ -369,16 +380,19 @@ onMounted(async () => {
       isLoading.value = true
       try {
         const readyData = await fetchPollData()
+        if (bootGeneration !== pathChangeGeneration || initialPath !== beadsPath.value) return
         if (readyData) {
           updateFromPollData(readyData)
+          void refreshSlot()
           await checkRefsMigration()
         } else {
+          slot.value = { state: 'error' }
           await fetchStats()
         }
         const perfFirstDataReady = performance.now()
         logFrontend('info', `[perf:app_boot] warmup=${perfWarmup.toFixed(0)}ms warmedFromCache=${warmedFromCache} mount→trigger=${(perfFirstPollTrigger - perfAppBootStart).toFixed(0)}ms trigger→data=${(perfFirstDataReady - perfFirstPollTrigger).toFixed(0)}ms total=${(perfFirstDataReady - perfAppBootStart).toFixed(0)}ms`).catch(() => {})
       } finally {
-        isLoading.value = false
+        if (bootGeneration === pathChangeGeneration) isLoading.value = false
       }
     }
   }
@@ -623,13 +637,17 @@ const handlePathChange = async () => {
       // to avoid a redundant bd ready cold-start from fetchStats.
       // skipNotifications: cross-project diff would otherwise fire "deleted" toasts for every issue in the old project.
       const tFetchIssues = performance.now()
+      const pollPath = beadsPath.value
       const readyData = await fetchPollData({ skipNotifications: true })
+      if (thisGeneration !== pathChangeGeneration || pollPath !== beadsPath.value) return
       perfFetchIssues = performance.now() - tFetchIssues
       const tFetchStats = performance.now()
       if (readyData) {
         updateFromPollData(readyData)
+        void refreshSlot()
         await checkRefsMigration()
       } else {
+        slot.value = { state: 'error' }
         // Poll failed — fall back to stats computation without ready data
         await fetchStats()
       }
@@ -640,7 +658,7 @@ const handlePathChange = async () => {
     } finally {
       // fetchPollData (unlike fetchIssues) doesn't manage isLoading — clear it here
       // so the "Loading..." indicator disappears after the switch completes.
-      isLoading.value = false
+      if (thisGeneration === pathChangeGeneration) isLoading.value = false
     }
 
     const perfTotal = performance.now() - perfStart
@@ -869,6 +887,12 @@ const navigationBackTarget = computed(() => {
 
 const searchValue = ref(filters.value.search || '')
 
+function showOwner(name: string) {
+  searchValue.value = ''
+  selectAssignee(name)
+  mobilePanel.value = 'issues'
+}
+
 // Search the full bd list locally, including comments.
 watchDebounced(searchValue, async (value) => {
   setSearch(value)
@@ -1081,6 +1105,11 @@ watch(
           <!-- Scrollable section for Charts and Ready to Work -->
           <div v-if="stats" class="flex-1 overflow-y-auto px-4 pb-4 space-y-4">
             <DashboardContent
+              :owners="owners"
+              :slot="slot"
+              :partial="listIncomplete || !!pollPathWarning"
+              :assignees="filters.assignee"
+              @owner="showOwner"
               hide-kpis
               :stats="stats"
               :ready-issues="readyIssues"
@@ -1248,6 +1277,7 @@ watch(
             <div class="p-4">
               <div v-if="selectedIssue">
                 <IssuePreview
+                  :holder="holder"
                   :issue="selectedIssue"
                   :readonly="selectedIssue.status === 'closed'"
                   :available-issues="availableIssuesForDeps"
@@ -1322,6 +1352,11 @@ watch(
           <PathSelector v-if="!showOnboarding" ref="mobilePathSelectorRef" :is-loading="isLoading" @change="handlePathChange" @reset="handleReset" />
 
           <DashboardContent
+            :owners="owners"
+            :slot="slot"
+            :partial="listIncomplete || !!pollPathWarning"
+            :assignees="filters.assignee"
+            @owner="showOwner"
             class="space-y-6"
             :stats="stats"
             :ready-issues="readyIssues"
@@ -1427,6 +1462,7 @@ watch(
           <div class="p-4">
             <div v-if="selectedIssue">
               <IssuePreview
+                :holder="holder"
                 :issue="selectedIssue"
                 :readonly="selectedIssue.status === 'closed'"
                 :available-issues="availableIssuesForDeps"

@@ -1,4 +1,27 @@
 {
+  "owners": {
+    "title": "Исполнители",
+    "partial": "Неполные данные",
+    "slot": "Merge Slot",
+    "missing": "Не найден",
+    "free": "Свободен",
+    "loading": "Проверка…",
+    "error": "Ошибка проверки",
+    "tasks": "Задач: {count}",
+    "expiredCount": "Истекло захватов: {count} из {total}",
+    "unknownCount": "Нет данных о захватах: {count}",
+    "valid": "Все захваты действуют",
+    "hint": "Выберите исполнителя, чтобы увидеть его задачи.",
+    "expired": "Истёк в {time}",
+    "until": "До {time}",
+    "unknown": "Нет данных",
+    "copy": "Копировать исполнителя полностью",
+    "copied": "Скопировано",
+    "copyFailed": "Не удалось скопировать",
+    "holds": "Исполнитель держит Merge Slot",
+    "heartbeat": "Последний сигнал",
+    "claim": "Захват задачи"
+  },
   "cliStartup": {
     "title": "Нужен Beads CLI",
     "legacy": "Tracker больше не поддерживает br",

@@ -45,6 +45,7 @@ The app watches the project's `.beads` directory for changes made by AI agents o
 ### Core
 
 - **Dashboard**: Visual overview of issues by status, type, and priority
+- **Assignees**: The collapsible summary groups tasks before filtering and pagination, excluding hidden and system records. Claims and Merge Slot are read-only. The table shows each claim’s expiry; issue details show the last heartbeat, expiry and full copyable assignee.
 - **Issue Management**: Create, edit, close, and comment on issues
 - **Epic Hierarchy**: Parent/child relationships with collapsible groups and inline progress bars
 - **Multi-Project Support**: Save favorite projects and switch between them instantly
@@ -66,6 +67,7 @@ The app watches the project's `.beads` directory for changes made by AI agents o
 - **Status categories**: The In Progress, Deferred and Done cards use the project’s `wip`, `frozen` and `done` categories, including custom statuses.
 - **Project issue types**: Both filters and the editor use `bd types`. System records (`message`, `molecule`, `gate`, `event`) remain visible and editable but are excluded from new issue choices and dashboard statistics. Older CLIs keep the eight legacy choices. Existing issues retain unlisted types.
 - **Advanced Filters**: Multi-select filters by type, status, priority, labels, and assignee
+- **Exact assignee filter**: Select an assignee or Merge Slot holder on the dashboard to clear the current search and inclusion filters and match the full assignee, not the shortened UUID. Global search still bypasses filters, and system records remain browsable.
 - **Exclusion Filters**: Hide issues by status, type, priority, label or assignee. The issue list, status counts and In Progress and Blocked sidebar lists use the same project exclusions.
 - **Search**: Find issues by `id`, `title`, `description`, `labels`, `workingNotes`, `acceptanceCriteria`, `designNotes`, or `comments` — 8 fields, case-insensitive substring. When the search field is non-empty, active filters and exclusions are bypassed — matching Jira/Linear semantics so any issue is reachable regardless of the current filter state
 - **Cmd+K Command Palette**: Global cross-project search (`Cmd+K` / `Ctrl+K`). Linear/VS Code-style overlay that searches all sidebar projects simultaneously — results show id, title, status, priority, and project badges. Selecting a result switches to that project and opens the issue. Full keyboard navigation (↑↓ Enter Esc); errors for individual projects shown as non-blocking badges

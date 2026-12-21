@@ -54,6 +54,13 @@ const issues = ref<Issue[]>([])
 const readyOnly = ref(false)
 const selectedIssue = ref<Issue | null>(null)
 let detailRequest = 0
+let listRequest = 0
+let appliedList = 0
+const listIncomplete = ref(true)
+
+function claimFields(issue: Issue) {
+  return [issue.assignee, issue.heartbeatAt, issue.leaseExpiresAt]
+}
 const isLoading = ref(false)
 const isUpdating = ref(false)
 const error = ref<string | null>(null)
@@ -70,7 +77,12 @@ const newlyAddedIds = ref<Set<string>>(new Set())
 // Используется как счётчик (а не boolean) для защиты от race на rapid switch A→B→C.
 const projectSwitchingDepth = ref(0)
 export const isProjectSwitching = computed(() => projectSwitchingDepth.value > 0)
-export function beginProjectSwitch() { projectSwitchingDepth.value++ }
+export function beginProjectSwitch() {
+  projectSwitchingDepth.value++
+  appliedList = ++listRequest
+  detailRequest++
+  listIncomplete.value = true
+}
 export async function endProjectSwitch() {
   // nextTick даёт watch'ам на filters отработать с поднятым флагом до декремента,
   // защищая от async rehydrate из useProjectStorage после finally.
@@ -84,6 +96,7 @@ export async function endProjectSwitch() {
  */
 export function resetForTests() {
   issues.value = []
+  listIncomplete.value = true
   readyOnly.value = false
   selectedIssue.value = null
   isLoading.value = false
@@ -231,6 +244,24 @@ export function useIssues() {
   // Helper to get the current path for IPC
   const getPath = () => beadsPath.value && beadsPath.value !== '.' ? beadsPath.value : undefined
 
+  // A partial list cannot establish deletions, nor can recovery establish creations.
+  const prepareList = (rows: Issue[], existing?: Map<string, Issue>) => {
+    const partial = rows.some(row => row.listIncomplete)
+    const canDiff = !partial && !listIncomplete.value && issues.value.length > 0
+    listIncomplete.value = partial
+    if (partial) {
+      const known = existing ?? new Map(issues.value.map(issue => [issue.id, issue]))
+      for (const row of rows) {
+        if (!row.listIncomplete || !row.assignee) continue
+        const previous = known.get(row.id) ?? (selectedIssue.value?.id === row.id ? selectedIssue.value : null)
+        if (!previous || previous.assignee !== row.assignee) continue
+        row.heartbeatAt ??= previous.heartbeatAt
+        row.leaseExpiresAt ??= previous.leaseExpiresAt
+      }
+    }
+    return canDiff
+  }
+
   // bd can add a comment without changing updated_at. Never replace the open
   // card with a list row: it may have counts but no bodies or reverse links.
   const refreshSelectedIssue = (rows: Issue[]) => {
@@ -238,8 +269,13 @@ export function useIssues() {
     if (!current) return
     const row = rows.find(i => i.id === current.id)
     if (!row) {
-      selectIssue(null)
-    } else if (row.updatedAt !== current.updatedAt
+      if (!listIncomplete.value) selectIssue(null)
+      return
+    }
+    current.assignee = row.assignee
+    current.heartbeatAt = row.heartbeatAt
+    current.leaseExpiresAt = row.leaseExpiresAt
+    if (row.updatedAt !== current.updatedAt
       || (row.commentCount != null && row.commentCount !== (current.commentCount ?? current.comments.length))) {
       void fetchIssue(row.id)
     } else if (current.parent || current.children?.length || current.relations?.length) {
@@ -263,16 +299,18 @@ export function useIssues() {
     }
     error.value = null
     const pathAtStart = beadsPath.value
+    const request = ++listRequest
 
     try {
       // Single call with --all to get all issues (bd >= 0.55 fixed the --all flag)
       const path = getPath()
       const allIssues = await bdList({ path, includeAll: true })
 
-      if (beadsPath.value !== pathAtStart) {
+      if (request < appliedList || beadsPath.value !== pathAtStart) {
         logFrontend('debug', `[fetchIssues] bail: path ${pathAtStart}→${beadsPath.value}`).catch(() => {})
         return
       }
+      appliedList = request
       schemaRefusal.value = null
 
       const newIssues = deduplicateIssues(allIssues || [])
@@ -283,14 +321,15 @@ export function useIssues() {
 
       pruneClosedBlockers(newIssues)
 
+      const canDiff = prepareList(newIssues)
       // A manual read can supply searchable comments missing from the same poll revision.
-      const signature = (i: Issue) => [i.id, i.updatedAt, i.commentCount, i.comments?.length ?? 0]
+      const signature = (i: Issue) => [i.id, i.updatedAt, i.commentCount, i.comments?.length ?? 0, ...claimFields(i)]
       const currentSignature = JSON.stringify(issues.value.map(signature))
       const newSignature = JSON.stringify(newIssues.map(signature))
 
       if (currentSignature !== newSignature) {
         // Detect status transitions and deletions (skip initial load and project switches)
-        if (issues.value.length > 0) {
+        if (canDiff) {
           const existingIds = new Set(issues.value.map(i => i.id))
           const addedIds = newIssues.filter(i => !existingIds.has(i.id))
 
@@ -320,11 +359,12 @@ export function useIssues() {
       lastKnownUpdated.value = maxUpdated || null
 
     } catch (e) {
-      if (beadsPath.value !== pathAtStart) {
+      if (request < appliedList || beadsPath.value !== pathAtStart) {
         const msg = e instanceof Error ? e.message : String(e)
         logFrontend('warn', `[fetchIssues] suppressed stale-path error: ${msg} (was=${pathAtStart})`).catch(() => {})
         return
       }
+      listIncomplete.value = true
       error.value = loadFailure(e, 'Failed to fetch issues')
     } finally {
       if (!silent && beadsPath.value === pathAtStart) {
@@ -343,6 +383,7 @@ export function useIssues() {
   const fetchPollData = async (options?: PollOptions): Promise<PollData | null> => {
     error.value = null
     const pathAtStart = beadsPath.value
+    const request = ++listRequest
     const perfStart = performance.now()
     let perfIpc = 0
     try {
@@ -351,11 +392,12 @@ export function useIssues() {
       const data = await bdPollData(path)
       perfIpc = performance.now() - tIpc
 
-      if (beadsPath.value !== pathAtStart) {
+      if (request < appliedList || beadsPath.value !== pathAtStart) {
         logFrontend('debug', `[fetchPollData] bail: path ${pathAtStart}→${beadsPath.value}`).catch(() => {})
         return null
       }
       failedPollPath.value = null
+      appliedList = request
       schemaRefusal.value = null
 
       const mergedIssues = [...(data.openIssues || []), ...(data.closedIssues || [])]
@@ -366,9 +408,16 @@ export function useIssues() {
       // Preserve blockedBy/blocks from previous enrichments (fetchIssues or fetchIssue)
       // Poll data doesn't return these, but they were populated by earlier bdShow calls.
       const existingMap = new Map(issues.value.map(i => [i.id, i]))
+      const canDiff = prepareList(newIssues, existingMap)
       for (const issue of newIssues) {
         const existing = existingMap.get(issue.id)
         if (existing) {
+          // Poll rows can omit comment bodies even when only a claim changed.
+          if (!issue.comments.length && existing.comments.length && issue.updatedAt === existing.updatedAt
+            && (issue.commentCount ?? existing.comments.length) === (existing.commentCount ?? existing.comments.length)) {
+            issue.comments = existing.comments
+            issue.commentsIncomplete = existing.commentsIncomplete
+          }
           if (!issue.blockedBy && existing.blockedBy) {
             issue.blockedBy = [...existing.blockedBy]
           }
@@ -382,13 +431,13 @@ export function useIssues() {
 
       // Only update if data actually changed
       // Signature includes status+priority+title so probe mode (no updatedAt) still detects changes
-      const sig = (i: Issue) => `${i.id}|${i.updatedAt}|${i.status}|${i.priority}|${i.commentCount}|${i.title}`
+      const sig = (i: Issue) => JSON.stringify([i.id, i.updatedAt, i.status, i.priority, i.commentCount, i.title, ...claimFields(i)])
       const currentSignature = JSON.stringify(issues.value.map(sig))
       const newSignature = JSON.stringify(newIssues.map(sig))
 
       if (currentSignature !== newSignature) {
         // Detect newly added + externally modified issues (skip initial load)
-        if (issues.value.length > 0) {
+        if (canDiff) {
           const existingSigs = new Map(issues.value.map(i => [i.id, sig(i)]))
           const addedIds: string[] = []
           const modifiedIds: string[] = []
@@ -435,7 +484,7 @@ export function useIssues() {
 
       return data
     } catch (e) {
-      if (beadsPath.value !== pathAtStart) {
+      if (request < appliedList || beadsPath.value !== pathAtStart) {
         const msg = e instanceof Error ? e.message : String(e)
         logFrontend('warn', `[fetchPollData] suppressed stale-path error: ${msg} (was=${pathAtStart})`).catch(() => {})
         return null
@@ -444,6 +493,7 @@ export function useIssues() {
         failedPollPath.value = pathAtStart
         return null
       }
+      listIncomplete.value = true
       error.value = loadFailure(e, 'Failed to fetch poll data')
       return null
     }
@@ -494,6 +544,7 @@ export function useIssues() {
    * `fetchPollData` for symmetry.
    */
   const applyWarmUpSnapshot = (snapshot: { issues: Issue[]; readyIssues: Issue[] }) => {
+    listIncomplete.value = true
     issues.value = snapshot.issues
     lastKnownCount.value = snapshot.issues.length
     const maxUpdated = snapshot.issues.reduce(
@@ -545,7 +596,7 @@ export function useIssues() {
   // Computed for hierarchical grouping of epics and their children
   const groupedIssues = computed((): IssueGroup[] =>
     // Do not restore an unready parent epic into the Ready result.
-    groupIssuesPure(paginatedIssues.value, issues.value, !showingReady.value)
+    groupIssuesPure(paginatedIssues.value, issues.value, !showingReady.value && !filters.value.assignee.length)
   )
 
   const totalPages = computed(() =>
@@ -582,6 +633,7 @@ export function useIssues() {
 
   const fetchIssue = async (id: string) => {
     const request = ++detailRequest
+    const listAtStart = appliedList
     error.value = null
     const pathAtStart = beadsPath.value
 
@@ -600,6 +652,14 @@ export function useIssues() {
         return null
       }
 
+      if (data.id !== id) return null
+      const listed = issues.value.find(issue => issue.id === id)
+      if (listed && (listAtStart !== appliedList || data.assignee === listed.assignee)) {
+        // A later list wins a race with show. A sparse show must not erase a known claim.
+        if (listAtStart !== appliedList) data.assignee = listed.assignee
+        if (listAtStart !== appliedList || data.heartbeatAt == null) data.heartbeatAt = listed.heartbeatAt
+        if (listAtStart !== appliedList || data.leaseExpiresAt == null) data.leaseExpiresAt = listed.leaseExpiresAt
+      }
       const previous = selectedIssue.value
       if (previous?.id === id) {
         if (data.commentsIncomplete) data.comments = mergePartialDetails(previous.comments, data.comments)
@@ -941,6 +1001,8 @@ export function useIssues() {
 
   // Clear all issues data (used when removing last favorite)
   const clearIssues = () => {
+    appliedList = ++listRequest
+    listIncomplete.value = true
     detailRequest++
     issues.value = []
     selectedIssue.value = null
@@ -952,6 +1014,7 @@ export function useIssues() {
 
   return {
     issues,
+    listIncomplete,
     dashboard,
     readyOnly,
     showingReady,

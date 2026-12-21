@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import type { MergeSlot } from '~/utils/bd-api'
+import type { groupOwners } from '~/utils/owners'
+import { useOwnerDisplay } from '~/composables/useOwnerDisplay'
 import type { Issue } from '~/types/issue'
 import type { DashboardStats } from '~/types/issue'
 import KpiCard from '~/components/dashboard/KpiCard.vue'
@@ -18,6 +21,10 @@ import {
 import type { KpiFilter } from '~/utils/issue-helpers'
 
 const props = withDefaults(defineProps<{
+  owners: ReturnType<typeof groupOwners>
+  slot: MergeSlot | { state: 'loading' | 'error' }
+  partial: boolean
+  assignees: string[]
   stats: DashboardStats | null
   readyIssues: Issue[]
   readyError: string | null
@@ -36,6 +43,7 @@ const props = withDefaults(defineProps<{
 })
 
 const emit = defineEmits<{
+  owner: [name: string]
   'select-issue': [issue: Issue]
   'kpi-click': [kpi: KpiFilter]
   'reorder-pinned': [newOrder: string[]]
@@ -47,6 +55,8 @@ const emit = defineEmits<{
 const { t } = useI18n()
 
 // Collapsible state (per-project, singleton)
+const { label } = useOwnerDisplay()
+const isOwnersCollapsed = useProjectStorage('ownersCollapsed', false)
 const isChartsCollapsed = useProjectStorage('chartsCollapsed', true)
 const isInProgressCollapsed = useProjectStorage('inProgressCollapsed', true)
 const isBlockedCollapsed = useProjectStorage('blockedCollapsed', true)
@@ -69,6 +79,30 @@ const isReadyCollapsed = useProjectStorage('readyCollapsed', true)
         <KpiCard :title="t('dashboard.kpi.all')" :value="stats.total" :active="activeKpiFilter === 'total'" :tooltip="t('dashboard.kpi.tooltip.all')" @click="emit('kpi-click', 'total')" />
       </div>
     </TooltipProvider>
+
+    <section class="space-y-2 text-xs text-foreground">
+      <button class="flex w-full items-center gap-2 text-foreground hover:underline" :aria-expanded="!isOwnersCollapsed" @click="isOwnersCollapsed = !isOwnersCollapsed">
+        <span aria-hidden="true">{{ isOwnersCollapsed ? '›' : '⌄' }}</span>
+        {{ $t('owners.title') }}
+        <span class="ml-auto">{{ partial ? $t('owners.partial') : `(${owners.length})` }}</span>
+      </button>
+      <div v-show="!isOwnersCollapsed">
+        <button v-if="slot.state === 'held'" class="flex w-full items-center justify-between gap-2 rounded bg-primary/10 px-2 py-2 text-foreground hover:underline" :title="slot.holder" @click="emit('owner', slot.holder)">
+          <span>{{ $t('owners.slot') }}</span><span class="break-all font-mono">{{ label(slot.holder) }}</span>
+        </button>
+        <p v-else class="rounded bg-muted p-2" :class="{ 'font-semibold': slot.state === 'error' }">{{ $t('owners.slot') }}: {{ $t(`owners.${slot.state}`) }}</p>
+        <button v-for="owner in owners" :key="owner.name" class="block w-full border-b px-2 py-2 text-left hover:bg-accent aria-pressed:bg-accent" :aria-pressed="assignees.includes(owner.name)" :title="owner.name" @click="emit('owner', owner.name)">
+          <span class="flex justify-between gap-2">
+            <span class="break-all font-mono">{{ label(owner.name) }}</span>
+            <span class="shrink-0 text-foreground">{{ $t('owners.tasks', { count: owner.total }) }}</span>
+          </span>
+          <span v-if="owner.expired" class="block text-amber-800 dark:text-amber-400">{{ $t('owners.expiredCount', { count: owner.expired, total: owner.total }) }}</span>
+          <span v-if="owner.unknown" class="block text-foreground">{{ $t('owners.unknownCount', { count: owner.unknown }) }}</span>
+          <span v-if="!partial && !owner.expired && !owner.unknown" class="text-foreground">{{ $t('owners.valid') }}</span>
+        </button>
+        <p v-if="owners.length" class="pt-2 text-foreground">{{ $t('owners.hint') }}</p>
+      </div>
+    </section>
 
     <!-- Collapsible Charts Section -->
     <div class="space-y-2">
