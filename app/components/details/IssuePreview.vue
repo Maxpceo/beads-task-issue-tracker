@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import IssueGates from './IssueGates.vue'
+import type { GateControls } from '~/composables/useGates'
+import { isSystemIssueType } from '~/types/issue'
 import { claimTime, leaseState } from '~/utils/owners'
 import { useOwnerDisplay } from '~/composables/useOwnerDisplay'
 import { Copy, ImageIcon, FileText, Plus, X } from 'lucide-vue-next'
@@ -23,9 +26,10 @@ const isNeon = computed(() => currentTheme.value.id === 'neon')
 
 const props = defineProps<{
   issue: Issue
+  gateControls?: GateControls
   holder?: string
   readonly?: boolean
-  availableIssues?: Array<{ id: string; title: string; priority?: string; status?: string }>
+  availableIssues?: Array<{ id: string; title: string; priority?: string; status?: string; type?: string }>
 }>()
 
 const { now } = useOwnerDisplay()
@@ -184,7 +188,7 @@ const sortedChildren = computed(() => {
 // Sorted dependencies using natural sort
 const sortedBlockedBy = computed(() => {
   if (!props.issue.blockedBy?.length) return []
-  return [...props.issue.blockedBy].sort((a, b) => naturalCompare(a.toLowerCase(), b.toLowerCase()))
+  return props.issue.blockedBy.filter(id => !props.issue.gates?.some(gate => gate.id === id)).sort((a, b) => naturalCompare(a.toLowerCase(), b.toLowerCase()))
 })
 
 const sortedBlocks = computed(() => {
@@ -260,7 +264,11 @@ const handleRemoveDependency = (id: string, section: 'blockedBy' | 'blocks') => 
   }
 }
 
+const canEditRelation = (targetId: string) => props.issue.type !== 'gate'
+  && !props.availableIssues?.some(row => row.id === targetId && row.type === 'gate')
+
 const handleRemoveRelation = (targetId: string, direction: string) => {
+  if (!canEditRelation(targetId)) return
   if (direction === 'dependent') {
     // targetId depends on current issue → bd dep remove <targetId> <currentIssue>
     emit('remove-relation', targetId, props.issue.id)
@@ -393,6 +401,7 @@ const formatEstimate = (minutes: number) => {
 
 <template>
   <div class="space-y-3">
+    <IssueGates v-if="gateControls && !isSystemIssueType(issue.type)" :issue="issue" :controls="gateControls" :readonly="readonly" />
     <!-- Attachments Section (images from externalRef) -->
     <div>
       <div class="flex items-center justify-between">
@@ -679,7 +688,7 @@ const formatEstimate = (minutes: number) => {
     </div>
 
     <!-- Dependencies Section (show when has deps OR editable) -->
-    <div v-if="issue.blockedBy?.length || issue.blocks?.length || !readonly">
+    <div v-if="sortedBlockedBy.length || issue.blocks?.length || !readonly">
       <div class="flex items-center justify-between">
         <button
           class="flex items-center gap-1.5 text-left group"
@@ -711,7 +720,7 @@ const formatEstimate = (minutes: number) => {
       </div>
       <div v-show="isDependenciesOpen" class="mt-1 pl-4.5 space-y-2">
         <!-- Blocked By -->
-        <div v-if="issue.blockedBy?.length">
+        <div v-if="sortedBlockedBy.length">
           <h5 class="text-[10px] font-medium text-sky-400 uppercase tracking-wide mb-0.5">{{ t('details.sections.blockedBy') }}</h5>
           <div class="space-y-0.5">
             <div
@@ -762,7 +771,7 @@ const formatEstimate = (minutes: number) => {
       </div>
     </div>
 
-    <!-- Relations Section (non-blocking dependency types, always editable) -->
+    <!-- Relations Section (non-blocking dependency types) -->
     <div v-if="hasRelations || availableIssues?.length">
       <div class="flex items-center justify-between">
         <button
@@ -789,6 +798,7 @@ const formatEstimate = (minutes: number) => {
           variant="outline"
           size="sm"
           class="h-5 px-1.5 text-[10px] hover:bg-sky-500/20 hover:border-sky-500 hover:text-sky-400 active:scale-95 active:bg-sky-500/30 transition"
+          v-if="issue.type !== 'gate'"
           @click="emit('open-add-relation', issue.id)"
         >
           <Plus class="w-3 h-3 mr-1" />
@@ -810,6 +820,7 @@ const formatEstimate = (minutes: number) => {
               <span :class="['text-xs font-mono shrink-0 hover:underline', depTextColor(rel.priority || availableIssues?.find(i => i.id === rel.id)?.priority)]">{{ getShortId(rel.id) }}</span>
               <span v-if="rel.title || getIssueTitle(rel.id)" :class="['text-xs truncate', isNeon ? depTextColor(rel.priority || availableIssues?.find(i => i.id === rel.id)?.priority) + ' opacity-60' : 'text-muted-foreground']">{{ rel.title || getIssueTitle(rel.id) }}</span>
               <span
+                v-if="canEditRelation(rel.id)"
                 class="ml-auto opacity-0 group-hover/rel:opacity-100 transition-opacity text-muted-foreground hover:text-destructive cursor-pointer shrink-0"
                 @click.stop="handleRemoveRelation(rel.id, rel.direction)"
               >

@@ -42,6 +42,12 @@ The app watches the project's `.beads` directory for changes made by AI agents o
 - **Add/remove relations** (`relates-to`, `duplicates`, `supersedes`, `caused-by`, etc.) between any issues, including closed ones
 - **Issue relations** supported by `bd`
 
+### Gate waits
+
+The table summarizes open Gate conditions under the task title. Details show the linked IDs, states, reasons and targets separately from ordinary blockers. Create a `human` wait with a reason, a `timer` in positive whole seconds, or `gh:run`, `gh:pr` and `bead` waits with a target ID. An expired timer can still be open. Opening or refreshing a task never runs a Gate check or contacts GitHub.
+
+**Preview project check** explicitly runs `bd gate check --dry-run` (project scope, limit 100) and may contact GitHub. Confirmation runs the check again, including other tasks; the outcome can change. Preview counts are not closures. Human approval targets one open Gate only. Closing an automatic Gate manually bypasses its condition, requires confirmation and saves the reason in bd. After a write, Tracker rereads tasks and Ready. If the result is uncertain, refresh before retrying.
+
 ### Core
 
 - **Dashboard**: Visual overview of issues by status, type, and priority

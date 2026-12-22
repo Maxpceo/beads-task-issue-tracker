@@ -4,7 +4,7 @@ import type { Issue } from '~/types/issue'
 import { makeDeferred } from '../helpers/deferred'
 import { useFilters } from '~/composables/useFilters'
 import { useExclusionFilters } from '~/composables/useExclusionFilters'
-import { bdAddComment, bdCheckChanged, bdCreate, bdDelete, bdPollData, bdList, bdRemoveDependency, bdShow, bdClose, bdUpdate, logFrontend } from '~/utils/bd-api'
+import { bdAddRelation, bdRemoveRelation, bdAddDependency, bdAddComment, bdCheckChanged, bdCreate, bdDelete, bdPollData, bdList, bdRemoveDependency, bdShow, bdClose, bdUpdate, logFrontend } from '~/utils/bd-api'
 import type { PollData } from '~/utils/bd-api'
 
 // Мокируем все composable-зависимости useIssues до импорта
@@ -822,5 +822,124 @@ describe('closeIssue', () => {
     vi.mocked(bdShow).mockRejectedValueOnce('refresh refused')
     expect(await closeIssue('parent')).toBe(true)
     expect(error.value).toContain('refresh refused')
+  })
+})
+
+describe('gate links from list and show', () => {
+  beforeEach(() => {
+    resetForTests()
+    beadsPathRef.value = '/test/project'
+    vi.clearAllMocks()
+  })
+
+  it('updates gates and blockers without a task timestamp change, including warm snapshots and late show', async () => {
+    const { fetchPollData, applyWarmUpSnapshot, fetchIssue, selectIssue, selectedIssue, issues } = useIssues()
+    const stale = { ...makeIssue('task'), blockedBy: ['timer', 'other'] }
+    applyWarmUpSnapshot({ issues: [stale], readyIssues: [] })
+    selectIssue(stale)
+    const deferred = makeDeferred<Issue>()
+    vi.mocked(bdShow).mockReturnValueOnce(deferred.promise)
+    const pending = fetchIssue('task')
+    const updated = { ...makeIssue('task'), gates: [{ id: 'timer', status: 'closed', kind: 'timer' }], blockedBy: ['other'] }
+    vi.mocked(bdPollData).mockResolvedValueOnce({ openIssues: [updated], closedIssues: [], readyIssues: [] })
+    await fetchPollData({ fresh: true })
+    expect(bdPollData).toHaveBeenCalledWith('/test/project', true)
+    deferred.resolve({ ...makeIssue('task'), gates: [{ id: 'timer', status: 'open' }] })
+    await pending
+    expect(selectedIssue.value?.gates).toEqual(updated.gates)
+    expect(issues.value[0]?.blockedBy).toEqual(['other'])
+    vi.mocked(bdPollData).mockResolvedValueOnce({ openIssues: [{ ...makeIssue('task'), gates: [], dependencyCount: 0 }], closedIssues: [], readyIssues: [] })
+    await fetchPollData()
+    expect(selectedIssue.value?.gates).toEqual([])
+    expect(selectedIssue.value?.blockedBy).toBeUndefined()
+    expect(bdShow).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not interpret sparse detail as removal of a gate', async () => {
+    const { issues, fetchIssue } = useIssues()
+    const gates = [{ id: 'human', kind: 'human', status: 'open' }]
+    issues.value = [{ ...makeIssue('t'), gates, blockedBy: ['human'] }]
+    vi.mocked(bdShow).mockResolvedValueOnce(makeIssue('t'))
+    await fetchIssue('t')
+    expect(issues.value[0]?.gates).toEqual(gates)
+    expect(issues.value[0]?.blockedBy).toEqual(['human'])
+  })
+})
+
+it('prevents ordinary issue actions from bypassing the gate decision', async () => {
+  resetForTests()
+  vi.clearAllMocks()
+  const { issues, updateIssue, closeIssue, deleteIssue } = useIssues()
+  issues.value = [{ ...makeIssue('gate'), type: 'gate' }]
+  expect(await updateIssue('gate', { status: 'closed' })).toBeNull()
+  expect(await closeIssue('gate')).toBe(false)
+  expect(await deleteIssue('gate')).toBe(false)
+  expect(bdUpdate).not.toHaveBeenCalled()
+  expect(bdClose).not.toHaveBeenCalled()
+  expect(bdDelete).not.toHaveBeenCalled()
+})
+
+describe('gate verification reads', () => {
+  beforeEach(() => {
+    resetForTests()
+    vi.clearAllMocks()
+  })
+
+  it('keeps ordinary and gate blockers through sparse list and show, marking borrowed gates stale', async () => {
+    const { issues, selectIssue, fetchPollData, fetchIssue, selectedIssue, fetchIssues } = useIssues()
+    const task = { ...makeIssue('t'), gates: [{ id: 'g', status: 'open' }], blockedBy: ['g', 'ordinary'] }
+    issues.value = [task]
+    selectIssue(task)
+    const sparse = { ...makeIssue('t'), dependencyCount: 2 }
+    vi.mocked(bdPollData).mockResolvedValueOnce({ openIssues: [{ ...sparse }], closedIssues: [], readyIssues: [] })
+    await fetchPollData({ fresh: true })
+    expect(selectedIssue.value).toMatchObject({ gatesStale: true, blockedBy: ['g', 'ordinary'] })
+    vi.mocked(bdShow).mockResolvedValueOnce({ ...sparse })
+    expect(await fetchIssue('t')).toMatchObject({ gatesStale: true, blockedBy: ['g', 'ordinary'] })
+    vi.mocked(bdList).mockResolvedValueOnce([{ ...sparse }])
+    await fetchIssues()
+    expect(issues.value[0]).toMatchObject({ gatesStale: true, blockedBy: ['g', 'ordinary'] })
+    vi.mocked(bdShow).mockResolvedValueOnce({ ...sparse, gates: [], dependencyCount: 0 })
+    const fresh = await fetchIssue('t')
+    expect(fresh?.gatesStale).toBeFalsy()
+    expect(fresh?.blockedBy).toBeUndefined()
+  })
+
+  it('keeps the selected card on an empty verification show', async () => {
+    const { selectIssue, fetchIssue, selectedIssue } = useIssues()
+    selectIssue(makeIssue('t'))
+    vi.mocked(bdShow).mockResolvedValueOnce(null)
+    expect(await fetchIssue('t', { preserveSelection: true })).toBeNull()
+    expect(selectedIssue.value?.id).toBe('t')
+  })
+
+  it('arms the local write cooldown and differentiates a superseded read from a failed read', async () => {
+    const { fetchPollData } = useIssues()
+    const notify = vi.fn()
+    const onSuperseded = vi.fn()
+    setLocalWriteNotifier(notify)
+    try {
+      const slow = makeDeferred<PollData>()
+      const data = { openIssues: [], closedIssues: [], readyIssues: [] }
+      vi.mocked(bdPollData).mockReturnValueOnce(slow.promise).mockResolvedValueOnce(data)
+      const pending = fetchPollData({ fresh: true, afterWrite: true, onSuperseded })
+      expect(notify).toHaveBeenCalledOnce()
+      await fetchPollData({ fresh: true })
+      slow.resolve(data)
+      expect(await pending).toBeNull()
+      expect(onSuperseded).toHaveBeenCalledOnce()
+      expect(notify).toHaveBeenCalledOnce()
+    } finally { setLocalWriteNotifier(null) }
+  })
+
+  it('refuses ordinary relationship mutations involving a gate in either direction', async () => {
+    const { issues, addRelation, removeRelation, addDependency, removeDependency } = useIssues()
+    issues.value = [{ ...makeIssue('g'), type: 'gate' }, makeIssue('t')]
+    expect(await addRelation('g', 't', 'related')).toBe(false)
+    expect(await removeRelation('t', 'g')).toBe(false)
+    expect(await addDependency('t', 'g')).toBe(false)
+    expect(await removeDependency('g', 't')).toBe(false)
+    for (const command of [bdAddRelation, bdRemoveRelation, bdAddDependency, bdRemoveDependency]) expect(command).not.toHaveBeenCalled()
+    expect(await addRelation('t', 'other', 'related')).toBe(true)
   })
 })

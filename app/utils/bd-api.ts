@@ -389,9 +389,31 @@ export async function bdMergeSlot(cwd: string): Promise<MergeSlot> {
   return invoke<MergeSlot>('bd_merge_slot', { cwd })
 }
 
-export async function bdPollData(path?: string): Promise<PollData> {
+export type GateInput = { kind: 'human'; reason: string } | { kind: 'timer'; seconds: number }
+  | { kind: 'gh:pr' | 'gh:run' | 'bead'; target: string }
+export interface GateCheck {
+  scope: { generation: number; directory: string; id: string }
+  summary: { checked: number; resolved: number; errors: number; escalated: number; dry_run: boolean }
+  details: string
+  diagnostics: string
+  failed: boolean
+}
+
+function gateCommand<T>(command: string, cwd: string, id: string, args: Record<string, unknown>) {
+  if (!isTauri() || isProbeEnabled() || !cwd || cwd === '.' || !id) throw new Error('IPC_UNAVAILABLE')
+  return invoke<T>(command, { cwd, id, ...args })
+}
+
+export const bdGateCreate = (cwd: string, id: string, input: GateInput) =>
+  gateCommand<string>('bd_gate_create', cwd, id, { input })
+export const bdGateCheck = (cwd: string, id: string, mode: 'preview' | 'confirmed', preview?: GateCheck['scope']) =>
+  gateCommand<GateCheck>('bd_gate_check', cwd, id, { dryRun: mode === 'preview', confirmed: mode === 'confirmed', preview })
+export const bdGateResolve = (cwd: string, id: string, gateId: string, kind: string, confirmed: boolean, reason?: string) =>
+  gateCommand<void>('bd_gate_resolve', cwd, id, { gateId, kind, confirmed, reason })
+
+export async function bdPollData(path?: string, fresh = false): Promise<PollData> {
   if (!isTauri()) throw new Error('IPC_UNAVAILABLE')
-  return invoke<PollData>('bd_poll_data', { cwd: path })
+  return invoke<PollData>('bd_poll_data', fresh ? { cwd: path, fresh } : { cwd: path })
 }
 
 /**

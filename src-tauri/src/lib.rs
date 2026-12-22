@@ -321,10 +321,23 @@ struct BeadsChangedPayload {
 // Types
 // ============================================================================
 
+mod gates;
+use gates::{Gate, link_gates};
+
 /// Dependency relationship as returned by bd CLI
 /// Format: {"issue_id": "...", "depends_on_id": "...", "type": "blocks", "created_at": "...", "created_by": "..."}
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct BdRawDependency {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub await_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub await_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<i64>,
+    pub issue_type: Option<String>,
+    pub description: Option<String>,
+    pub close_reason: Option<String>,
+    pub status: Option<String>,
     pub id: Option<String>,
     pub issue_id: Option<String>,
     pub depends_on_id: Option<String>,
@@ -372,6 +385,14 @@ where
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct BdRawIssue {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub await_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub await_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gates: Option<Vec<Gate>>,
     pub id: String,
     pub title: String,
     pub description: Option<String>,
@@ -425,6 +446,8 @@ pub struct BdRawComment {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Issue {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gates: Option<Vec<Gate>>,
     pub id: String,
     pub title: String,
     pub description: String,
@@ -797,6 +820,7 @@ fn transform_issue(raw: BdRawIssue) -> Issue {
     });
 
     Issue {
+        gates: raw.gates,
         id: raw.id,
         title: raw.title,
         description: raw.description.unwrap_or_default(),
@@ -1475,6 +1499,11 @@ fn bd_failure_reason(stdout: &str, stderr: &str, status: &str) -> String {
 }
 
 fn execute_bd(command: &str, args: &[String], cwd: Option<&str>) -> Result<String, String> {
+    let output = run_bd(command, args, cwd, || Ok(()))?;
+    bd_stdout(output)
+}
+
+fn run_bd(command: &str, args: &[String], cwd: Option<&str>, before_spawn: impl FnOnce() -> Result<(), String>) -> Result<std::process::Output, String> {
     let working_dir = cwd
         .map(String::from)
         .or_else(|| env::var("BEADS_PATH").ok())
@@ -1517,6 +1546,7 @@ fn execute_bd(command: &str, args: &[String], cwd: Option<&str>) -> Result<Strin
     let lock_wait_ms = t_lock.elapsed().as_millis();
 
     let t_spawn = std::time::Instant::now();
+    before_spawn()?;
     let output = new_command(&binary)
         .args(&full_args)
         .current_dir(&working_dir)
@@ -1528,7 +1558,17 @@ fn execute_bd(command: &str, args: &[String], cwd: Option<&str>) -> Result<Strin
             format!("Failed to execute {}: {}", binary, e)
         })?;
     let spawn_ms = t_spawn.elapsed().as_millis();
+    // [perf:execute_bd] JSON parsing is done by callers (e.g. parse_issues_tolerant
+    // in bd_poll_data), so we only split lock-wait from subprocess spawn here.
+    log_debug!(
+        "[perf:execute_bd] op={} lock_wait={}ms spawn={}ms",
+        command, lock_wait_ms, spawn_ms
+    );
 
+    Ok(output)
+}
+
+fn bd_stdout(output: std::process::Output) -> Result<String, String> {
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         log_error!("[bd] Command failed | status: {} | stderr: {}", output.status, stderr);
@@ -1548,13 +1588,6 @@ fn execute_bd(command: &str, args: &[String], cwd: Option<&str>) -> Result<Strin
 
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     log_info!("[bd] OK | {} bytes", stdout.len());
-
-    // [perf:execute_bd] JSON parsing is done by callers (e.g. parse_issues_tolerant
-    // in bd_poll_data), so we only split lock-wait from subprocess spawn here.
-    log_debug!(
-        "[perf:execute_bd] op={} lock_wait={}ms spawn={}ms",
-        command, lock_wait_ms, spawn_ms
-    );
 
     // Log output preview only if verbose mode is enabled
     if VERBOSE_LOGGING.load(Ordering::Relaxed) {
@@ -1982,8 +2015,8 @@ pub struct PollData {
 struct PollCacheFile {
     open_issues: Vec<BdRawIssue>,
     closed_issues: Vec<BdRawIssue>,
-    // Ignore pre-upgrade snapshots containing locally inferred readiness.
-    #[serde(rename = "cli_ready_issues")]
+    // Ignore older snapshots with inferred readiness or missing gate fields.
+    #[serde(rename = "gate_aware_ready_issues")]
     ready_issues: Vec<BdRawIssue>,
 }
 
@@ -2113,8 +2146,12 @@ fn read_ready(cwd: Option<&str>) -> Result<Vec<BdRawIssue>, String> {
 ///
 /// POLL_MEMO: if the database hasn't changed since the last poll AND the entry hasn't
 /// expired (TTL 60s), returns the cached result with 0 bd spawns.
-#[tauri::command]
-async fn bd_poll_data(cwd: Option<String>) -> Result<PollData, String> {
+#[tauri::command(rename_all = "camelCase")]
+async fn bd_poll_data(cwd: Option<String>, fresh: Option<bool>) -> Result<PollData, String> {
+    poll_data(cwd, fresh.unwrap_or(false)).await
+}
+
+async fn poll_data(cwd: Option<String>, fresh: bool) -> Result<PollData, String> {
     log_info!("[bd_poll_data] Batched poll starting");
 
     let t_total = std::time::Instant::now();
@@ -2131,7 +2168,7 @@ async fn bd_poll_data(cwd: Option<String>) -> Result<PollData, String> {
     // ---------------------------------------------------------------------------
     {
         let memo = POLL_MEMO.lock().unwrap();
-        if let Some(entry) = memo.get(&working_dir) {
+        if let Some(entry) = memo.get(&working_dir).filter(|_| !fresh) {
             let unchanged = revision.as_ref() == Some(&entry.revision);
             let age_secs = entry.captured_at.elapsed().as_secs();
             let ttl_ok = age_secs < POLL_MEMO_TTL_SECS;
@@ -2202,7 +2239,8 @@ async fn bd_poll_data(cwd: Option<String>) -> Result<PollData, String> {
         spawn_ms += t_spawn.elapsed().as_millis();
 
         let t_parse = std::time::Instant::now();
-        let raw_all = parse_issues_tolerant(&all_output, "bd_poll_data_all")?;
+        let mut raw_all = parse_issues_tolerant(&all_output, "bd_poll_data_all")?;
+        if includes_infra { link_gates(&mut raw_all); }
         // Partition: "closed" AND "tombstone" go to closed bucket; everything else is open.
         let (open, closed): (Vec<_>, Vec<_>) = raw_all.into_iter()
             .partition(|issue: &BdRawIssue| {
@@ -2391,15 +2429,20 @@ fn parse_merge_slot(output: &str) -> Result<MergeSlot, String> {
 
 #[tauri::command]
 async fn bd_merge_slot(cwd: String) -> Result<MergeSlot, String> {
-    let expected = poll_beads_dir(&cwd)?.canonicalize().map_err(|e| e.to_string())?;
-    let context: serde_json::Value = serde_json::from_str(&execute_bd("context", &[], Some(&cwd))?)
+    verify_project_context(&cwd)?;
+    parse_merge_slot(&execute_bd("merge-slot check", &[], Some(&cwd))?)
+}
+
+fn verify_project_context(cwd: &str) -> Result<PathBuf, String> {
+    let expected = poll_beads_dir(cwd)?.canonicalize().map_err(|e| e.to_string())?;
+    let context: serde_json::Value = serde_json::from_str(&execute_bd("context", &[], Some(cwd))?)
         .map_err(|e| e.to_string())?;
     let actual = context["beads_dir"].as_str().map(PathBuf::from)
         .filter(|path| path.is_absolute()).and_then(|path| path.canonicalize().ok());
     if actual.as_ref() != Some(&expected) || context.get("error").is_some() {
-        return Err("Cannot confirm merge slot project".into());
+        return Err("Cannot confirm selected project".into());
     }
-    parse_merge_slot(&execute_bd("merge-slot check", &[], Some(&cwd))?)
+    Ok(expected)
 }
 
 fn poll_project(cwd: Option<String>) -> Result<String, String> {
@@ -2641,6 +2684,7 @@ async fn bd_list(options: ListOptions) -> Result<Vec<Issue>, String> {
         merge_list_comments(&mut raw_issues, parse_issues_jsonl_tolerant(&exported, "bd_list_comments")?);
     }
 
+    if use_all && !system_list_flags(client).is_empty() { link_gates(&mut raw_issues); }
     log_info!("[bd_list] list path: Found {} issues", raw_issues.len());
     Ok(raw_issues.into_iter().map(transform_issue).collect())
 }
@@ -2751,7 +2795,10 @@ fn parse_shown_issue(output: &str) -> Result<Option<Issue>, String> {
         object => Some(object),
     };
     issue.map(serde_json::from_value::<BdRawIssue>).transpose()
-        .map(|raw| raw.map(transform_issue))
+        .map(|raw| raw.map(|mut issue| {
+            gates::read_shown_gates(&mut issue);
+            transform_issue(issue)
+        }))
         .map_err(|e| format!("Failed to parse issue: {e}"))
 }
 
@@ -4900,6 +4947,9 @@ pub fn run() {
             bd_poll_data,
             bd_poll_data_cached,
             bd_merge_slot,
+            gates::bd_gate_create,
+            gates::bd_gate_check,
+            gates::bd_gate_resolve,
             bd_list,
             bd_count,
             bd_ready,
@@ -5187,12 +5237,12 @@ exec "$BD_TEST_BINARY" "$@"
         tauri::async_runtime::block_on(async {
             let direct = Some(target.path().display().to_string());
             assert_eq!(bd_sync(direct.clone()).await.unwrap(), SyncOutcome::Skipped);
-            bd_poll_data(direct).await.unwrap();
+            bd_poll_data(direct, None).await.unwrap();
             assert!(!bd_check_needs_migration(cwd.clone()).await.unwrap().needs_migration);
-            let data = bd_poll_data(cwd.clone()).await.unwrap();
+            let data = bd_poll_data(cwd.clone(), None).await.unwrap();
             assert!(data.open_issues.iter().any(|issue| issue.title == "redirected issue"));
             assert!(data.includes_infra);
-            assert!(bd_poll_data(cwd.clone()).await.unwrap().includes_infra);
+            assert!(bd_poll_data(cwd.clone(), None).await.unwrap().includes_infra);
             assert_eq!(bd_sync(cwd.clone()).await.unwrap_err(), "SYNC_REDIRECT_UNAVAILABLE");
             assert!(!check_refs_migration(cwd.clone()).await.unwrap().needs_migration);
             assert!(!dir.join(".migrated-attachments").exists());
@@ -5200,22 +5250,22 @@ exec "$BD_TEST_BINARY" "$@"
             fs::write(dir.join("issues.jsonl"), stale).unwrap();
             let target_dir = target.path().join(".beads");
             fs::write(target_dir.join("issues.jsonl"), stale).unwrap();
-            let data = bd_poll_data(cwd.clone()).await.unwrap();
+            let data = bd_poll_data(cwd.clone(), None).await.unwrap();
             assert!(POLL_MEMO.lock().unwrap().contains_key(cwd.as_ref().unwrap()));
             bd_reset_mtime(cwd.clone()).await.unwrap();
-            bd_poll_data(cwd.clone()).await.unwrap();
+            bd_poll_data(cwd.clone(), None).await.unwrap();
             assert!(!bd_check_changed(cwd.clone()).await.unwrap());
             let out = Command::new(&binary).current_dir(target.path())
                 .args(["update", &data.open_issues[0].id, "--title", "externally updated"])
                 .output().unwrap();
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
             assert!(bd_check_changed(cwd.clone()).await.unwrap());
-            let refreshed = bd_poll_data(cwd.clone()).await.unwrap();
+            let refreshed = bd_poll_data(cwd.clone(), None).await.unwrap();
             assert_eq!(refreshed.open_issues[0].title, "externally updated");
             assert_eq!(fs::read_to_string(target_dir.join("issues.jsonl")).unwrap(), stale);
             fs::write(dir.join("redirect"), "missing/.beads").unwrap();
             assert!(bd_check_changed(cwd.clone()).await.is_err());
-            assert_eq!(bd_poll_data(cwd.clone()).await.err().as_deref(), Some("POLL_PATH_UNAVAILABLE"));
+            assert_eq!(bd_poll_data(cwd.clone(), None).await.err().as_deref(), Some("POLL_PATH_UNAVAILABLE"));
             assert!(bd_poll_data_cached(cwd.clone().unwrap()).await.unwrap().is_none());
             assert!(!check_refs_migration(cwd.clone()).await.unwrap().needs_migration);
             assert!(migrate_attachment_refs(cwd.clone()).await.is_err());
@@ -5332,7 +5382,7 @@ exec "$BD_TEST_BINARY" "$@"
                 let children = issue.children.unwrap();
                 assert_eq!(children.len(), 1);
                 assert_eq!(children[0].id, child);
-                bd_poll_data(cwd().cwd).await.unwrap();
+                bd_poll_data(cwd().cwd, None).await.unwrap();
             }
         });
     }
@@ -5370,7 +5420,7 @@ exec "$BD_TEST_BINARY" "$@"
                 let direct = bd_ready(CwdOptions { cwd: cwd.clone() }).await.unwrap();
                 // The retry after a refused Ready reuses the already observed list revision.
                 assert_eq!(bd_check_changed(cwd.clone()).await.unwrap(), changed);
-                let poll = bd_poll_data(cwd).await.unwrap();
+                let poll = bd_poll_data(cwd, None).await.unwrap();
                 for issues in [direct, poll.ready_issues.unwrap()] {
                     let mut ids: Vec<_> = issues.into_iter().map(|i| i.id).collect();
                     ids.sort();
@@ -5404,7 +5454,7 @@ exec "$BD_TEST_BINARY" "$@"
             *ACTIVE_BD.lock().unwrap() = Some(validate_bd(cli.to_str().unwrap()).unwrap());
             let path = tmp.path().display().to_string();
             bd(&["create", "after failure", "--silent"]);
-            let poll = tauri::async_runtime::block_on(bd_poll_data(Some(path.clone()))).unwrap();
+            let poll = tauri::async_runtime::block_on(bd_poll_data(Some(path.clone()), None)).unwrap();
             assert!(!poll.open_issues.is_empty());
             assert!(poll.ready_issues.is_none());
             assert!(poll.ready_error.unwrap().contains("ready refused"));
@@ -5806,6 +5856,7 @@ exit 1
 
     fn make_raw_issue(id: &str, status: &str, issue_type: &str, priority: i32, assignee: Option<&str>) -> BdRawIssue {
         BdRawIssue {
+            gates: None, await_type: None, await_id: None, timeout: None,
             id: id.to_string(),
             title: format!("Issue {}", id),
             description: None,
@@ -5924,6 +5975,7 @@ exit 1
         dependencies: Option<Vec<BdRawDependency>>,
     ) -> BdRawIssue {
         BdRawIssue {
+            gates: None, await_type: None, await_id: None, timeout: None,
             id: id.to_string(),
             title: format!("Issue {id}"),
             description: None,
@@ -5965,6 +6017,8 @@ exit 1
     /// bd list format: type=blocks with issue_id + depends_on_id.
     fn make_blocks_dep_list(issue_id: &str, depends_on_id: &str) -> BdRawDependency {
         BdRawDependency {
+            issue_type: None, description: None, close_reason: None, status: None,
+            await_type: None, await_id: None, timeout: None,
             id: None,
             issue_id: Some(issue_id.to_string()),
             depends_on_id: Some(depends_on_id.to_string()),
@@ -5977,6 +6031,8 @@ exit 1
     /// bd show format: type=blocks with id of the blocker.
     fn make_blocks_dep_show(blocker_id: &str) -> BdRawDependency {
         BdRawDependency {
+            issue_type: None, description: None, close_reason: None, status: None,
+            await_type: None, await_id: None, timeout: None,
             id: Some(blocker_id.to_string()),
             issue_id: None,
             depends_on_id: None,
@@ -5984,6 +6040,27 @@ exit 1
             created_at: None,
             created_by: None,
         }
+    }
+
+    #[test]
+    fn list_joins_closed_gates_before_partitioning_without_guessing_from_titles() {
+        let mut task = make_raw_issue("t", "open", "task", 2, None);
+        task.dependencies = Some(vec![make_blocks_dep_list("t", "g"), make_blocks_dep_list("t", "other")]);
+        let mut gate = make_raw_issue("g", "closed", "gate", 2, None);
+        gate.await_type = Some("gh:pr".into());
+        gate.await_id = Some("42".into());
+        gate.close_reason = Some("manual override".into());
+        let mut other = make_raw_issue("other", "open", "task", 2, None);
+        other.title = "Gate: human".into();
+        let mut rows = vec![task, gate, other];
+        link_gates(&mut rows);
+        let issue = transform_issue(rows.remove(0));
+        let gates = issue.gates.unwrap();
+        assert_eq!(gates.len(), 1);
+        assert_eq!(gates[0].target.as_deref(), Some("42"));
+        assert_eq!(gates[0].close_reason.as_deref(), Some("manual override"));
+        assert_eq!(gates[0].status.as_deref(), Some("closed"));
+        assert_eq!(issue.blocked_by.unwrap(), ["g", "other"]);
     }
 
     #[test]

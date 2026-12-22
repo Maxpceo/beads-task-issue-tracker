@@ -72,7 +72,7 @@ export function useIssueDialogs() {
 
   // Computed: available issues for dependency/relation dialogs
   const availableIssuesForDeps = computed(() =>
-    issues.value.map(i => ({ id: i.id, title: i.title, priority: i.priority, status: i.status })),
+    issues.value.map(i => ({ id: i.id, title: i.title, priority: i.priority, status: i.status, type: i.type })),
   )
 
   const addRelFilteredOptions = computed(() => {
@@ -85,7 +85,7 @@ export function useIssueDialogs() {
     const query = addRelSearchQuery.value.toLowerCase()
     const showClosed = query || !addRelFilterClosed.value
     return availableIssuesForDeps.value
-      .filter(i => !existingRelated.has(i.id))
+      .filter(i => i.type !== 'gate' && !existingRelated.has(i.id))
       .filter(i => showClosed || i.status !== 'closed')
       .filter(i => !query || i.id.toLowerCase().includes(query) || i.title.toLowerCase().includes(query))
       .slice(0, 15)
@@ -99,7 +99,7 @@ export function useIssueDialogs() {
     ])
     const query = addBlockerSearchQuery.value.toLowerCase()
     return availableIssuesForDeps.value
-      .filter(i => !existing.has(i.id) && i.status !== 'closed')
+      .filter(i => i.type !== 'gate' && !existing.has(i.id) && i.status !== 'closed')
       .filter(i => !query || i.id.toLowerCase().includes(query) || i.title.toLowerCase().includes(query))
       .slice(0, 15)
   })

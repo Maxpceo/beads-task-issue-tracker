@@ -5,6 +5,7 @@ import { REVIEW_CHAIN_STATUSES, computeInProgressKpiStatuses, computeFrozenKpiSt
 import { logFrontend } from '~/utils/bd-api'
 import { useProjectProfile } from '~/composables/useProjectProfile'
 import { setLocalWriteNotifier, isProjectSwitching, beginProjectSwitch, endProjectSwitch } from '~/composables/useIssues'
+import { useGates } from '~/composables/useGates'
 import { provideOwnerDisplay } from '~/composables/useOwnerDisplay'
 import { groupOwners } from '~/utils/owners'
 import { watchDebounced } from '@vueuse/core'
@@ -106,6 +107,7 @@ const {
 const { filters, listFilters, workflowStatuses, allStatuses, isOnlyActive, toggleOnlyActive, toggleStatus, toggleType, togglePriority, toggleAssignee, selectAssignee, clearFilters, setStatusFilter, setAllFilters, setSearch, toggleLabelFilter } = useFilters(showingReady)
 const { stats, readyIssues, error: readyError, inProgressIssues, blockedIssues, fetchStats, updateFromPollData, clearStats } = dashboard
 const { slot, holder, visibleIssues, refreshSlot } = dashboard
+const gateControls = useGates(beadsPath, selectedIssue, issues, fetchPollData, updateFromPollData, fetchIssue)
 const claimNow = provideOwnerDisplay(issues, readyIssues, selectedIssue, holder)
 const owners = computed(() => groupOwners(visibleIssues.value ?? [], claimNow.value))
 const { check: checkForUpdates, startPeriodicCheck, stopPeriodicCheck } = useUpdateChecker()
@@ -737,6 +739,7 @@ const handleSelectIssue = async (issue: Issue) => {
 }
 
 const handleEditIssueFromTable = async (issue: Issue) => {
+  if (issue.type === 'gate') return
   // First set the issue from list for immediate feedback
   selectIssue(issue)
   isEditMode.value = true
@@ -758,6 +761,7 @@ const handleDeselectIssue = () => {
 }
 
 const handleEditIssue = () => {
+  if (selectedIssue.value?.type === 'gate') return
   isEditMode.value = true
   isCreatingNew.value = false
 }
@@ -1156,7 +1160,7 @@ watch(
             :filters="listFilters"
             :available-labels="availableLabels"
             :available-assignees="availableAssignees"
-            :has-selection="multiSelectMode ? selectedIds.length > 0 : !!selectedIssue"
+            :has-selection="multiSelectMode ? selectedIds.length > 0 : !!selectedIssue && selectedIssue.type !== 'gate'"
             :multi-select-mode="multiSelectMode"
             :selected-count="selectedIds.length"
             :columns="columns"
@@ -1277,9 +1281,10 @@ watch(
             <div class="p-4">
               <div v-if="selectedIssue">
                 <IssuePreview
+                  :gate-controls="gateControls"
                   :holder="holder"
                   :issue="selectedIssue"
-                  :readonly="selectedIssue.status === 'closed'"
+                  :readonly="selectedIssue.status === 'closed' || selectedIssue.type === 'gate'"
                   :available-issues="availableIssuesForDeps"
                   @navigate-to-issue="handleNavigateToIssue"
                   @attach-image="handleAttachImage"
@@ -1294,7 +1299,7 @@ watch(
                   class="mt-3"
                   :comments="selectedIssue.comments || []"
                   :incomplete="selectedIssue.commentsIncomplete"
-                  :readonly="selectedIssue.status === 'closed'"
+                  :readonly="selectedIssue.status === 'closed' || selectedIssue.type === 'gate'"
                   @add-comment="handleAddComment"
                 />
               </div>
@@ -1392,7 +1397,7 @@ watch(
           :filters="listFilters"
           :available-labels="availableLabels"
           :available-assignees="availableAssignees"
-          :has-selection="multiSelectMode ? selectedIds.length > 0 : !!selectedIssue"
+          :has-selection="multiSelectMode ? selectedIds.length > 0 : !!selectedIssue && selectedIssue.type !== 'gate'"
           :multi-select-mode="multiSelectMode"
           :selected-count="selectedIds.length"
           :columns="columns"
@@ -1462,9 +1467,10 @@ watch(
           <div class="p-4">
             <div v-if="selectedIssue">
               <IssuePreview
+                :gate-controls="gateControls"
                 :holder="holder"
                 :issue="selectedIssue"
-                :readonly="selectedIssue.status === 'closed'"
+                :readonly="selectedIssue.status === 'closed' || selectedIssue.type === 'gate'"
                 :available-issues="availableIssuesForDeps"
                 @navigate-to-issue="handleNavigateToIssue"
                 @attach-image="handleAttachImage"
@@ -1479,7 +1485,7 @@ watch(
                 class="mt-3"
                 :comments="selectedIssue.comments || []"
                 :incomplete="selectedIssue.commentsIncomplete"
-                :readonly="selectedIssue.status === 'closed'"
+                :readonly="selectedIssue.status === 'closed' || selectedIssue.type === 'gate'"
                 @add-comment="handleAddComment"
               />
             </div>

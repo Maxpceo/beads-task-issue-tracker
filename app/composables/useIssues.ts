@@ -29,6 +29,9 @@ export interface FetchOptions {
 }
 
 export interface PollOptions {
+  fresh?: boolean
+  afterWrite?: boolean
+  onSuperseded?: () => void
   skipNotifications?: boolean
 }
 
@@ -38,7 +41,7 @@ export interface IssueGroup {
   children: Issue[]   // child issues of the epic
   childCount: number
   closedChildCount: number
-  inProgressChild?: { id: string; title: string; priority: string }
+  inProgressChild?: Pick<Issue, 'id' | 'title' | 'priority' | 'gates'>
 }
 
 // Notifier for local write operations — armed by index.vue via setLocalWriteNotifier()
@@ -57,6 +60,18 @@ let detailRequest = 0
 let listRequest = 0
 let appliedList = 0
 const listIncomplete = ref(true)
+
+// A sparse list/show cannot remove either kind of blocking link.
+function retainSparseLinks(row: Issue, previous?: Issue) {
+  if (!previous || row.gates) return
+  if (previous.gates) {
+    row.gates = previous.gates
+    row.gatesStale = true
+  }
+  if (row.dependencyCount !== 0 && previous.blockedBy?.length) {
+    row.blockedBy = [...new Set([...(row.blockedBy ?? []), ...previous.blockedBy])]
+  }
+}
 
 function claimFields(issue: Issue) {
   return [issue.assignee, issue.heartbeatAt, issue.leaseExpiresAt]
@@ -272,12 +287,17 @@ export function useIssues() {
       if (!listIncomplete.value) selectIssue(null)
       return
     }
+    if (row.gates) {
+      current.gates = row.gates
+      current.gatesStale = row.gatesStale
+      current.blockedBy = row.blockedBy
+    }
     current.assignee = row.assignee
     current.heartbeatAt = row.heartbeatAt
     current.leaseExpiresAt = row.leaseExpiresAt
     if (row.updatedAt !== current.updatedAt
       || (row.commentCount != null && row.commentCount !== (current.commentCount ?? current.comments.length))) {
-      void fetchIssue(row.id)
+      void fetchIssue(row.id, { preserveSelection: true })
     } else if (current.parent || current.children?.length || current.relations?.length) {
       // Linked titles and badges can change without touching the open issue.
       const byId = new Map(rows.map(issue => [issue.id, issue]))
@@ -314,6 +334,8 @@ export function useIssues() {
       schemaRefusal.value = null
 
       const newIssues = deduplicateIssues(allIssues || [])
+      const previous = new Map(issues.value.map(row => [row.id, row]))
+      for (const row of newIssues) retainSparseLinks(row, previous.get(row.id))
 
       // Rebuild parent-child hierarchy (both explicit links and dot-notation derivation)
       // from the loaded data — no extra bdShow calls needed.
@@ -323,7 +345,7 @@ export function useIssues() {
 
       const canDiff = prepareList(newIssues)
       // A manual read can supply searchable comments missing from the same poll revision.
-      const signature = (i: Issue) => [i.id, i.updatedAt, i.commentCount, i.comments?.length ?? 0, ...claimFields(i)]
+      const signature = (i: Issue) => [i.id, i.updatedAt, i.commentCount, i.comments?.length ?? 0, ...claimFields(i), i.gates, i.gatesStale, i.blockedBy]
       const currentSignature = JSON.stringify(issues.value.map(signature))
       const newSignature = JSON.stringify(newIssues.map(signature))
 
@@ -387,12 +409,14 @@ export function useIssues() {
     const perfStart = performance.now()
     let perfIpc = 0
     try {
+      if (options?.afterWrite) localWriteNotifier?.()
       const path = getPath()
       const tIpc = performance.now()
-      const data = await bdPollData(path)
+      const data = options?.fresh ? await bdPollData(path, true) : await bdPollData(path)
       perfIpc = performance.now() - tIpc
 
       if (request < appliedList || beadsPath.value !== pathAtStart) {
+        options?.onSuperseded?.()
         logFrontend('debug', `[fetchPollData] bail: path ${pathAtStart}→${beadsPath.value}`).catch(() => {})
         return null
       }
@@ -405,8 +429,7 @@ export function useIssues() {
 
       linkParentsAndChildren(newIssues)
 
-      // Preserve blockedBy/blocks from previous enrichments (fetchIssues or fetchIssue)
-      // Poll data doesn't return these, but they were populated by earlier bdShow calls.
+      // Retain links only when the source cannot establish removal.
       const existingMap = new Map(issues.value.map(i => [i.id, i]))
       const canDiff = prepareList(newIssues, existingMap)
       for (const issue of newIssues) {
@@ -418,9 +441,7 @@ export function useIssues() {
             issue.comments = existing.comments
             issue.commentsIncomplete = existing.commentsIncomplete
           }
-          if (!issue.blockedBy && existing.blockedBy) {
-            issue.blockedBy = [...existing.blockedBy]
-          }
+          retainSparseLinks(issue, existing)
           if (!issue.blocks && existing.blocks) {
             issue.blocks = [...existing.blocks]
           }
@@ -431,7 +452,7 @@ export function useIssues() {
 
       // Only update if data actually changed
       // Signature includes status+priority+title so probe mode (no updatedAt) still detects changes
-      const sig = (i: Issue) => JSON.stringify([i.id, i.updatedAt, i.status, i.priority, i.commentCount, i.title, ...claimFields(i)])
+      const sig = (i: Issue) => JSON.stringify([i.id, i.updatedAt, i.status, i.priority, i.commentCount, i.title, ...claimFields(i), i.gates, i.gatesStale, i.blockedBy])
       const currentSignature = JSON.stringify(issues.value.map(sig))
       const newSignature = JSON.stringify(newIssues.map(sig))
 
@@ -486,6 +507,7 @@ export function useIssues() {
     } catch (e) {
       if (request < appliedList || beadsPath.value !== pathAtStart) {
         const msg = e instanceof Error ? e.message : String(e)
+        options?.onSuperseded?.()
         logFrontend('warn', `[fetchPollData] suppressed stale-path error: ${msg} (was=${pathAtStart})`).catch(() => {})
         return null
       }
@@ -631,7 +653,7 @@ export function useIssues() {
     { deep: true }
   )
 
-  const fetchIssue = async (id: string) => {
+  const fetchIssue = async (id: string, options?: { preserveSelection: boolean }) => {
     const request = ++detailRequest
     const listAtStart = appliedList
     error.value = null
@@ -647,13 +669,19 @@ export function useIssues() {
       }
 
       if (data === null) {
-        selectedIssue.value = null
+        if (!options?.preserveSelection) selectedIssue.value = null
         error.value = `Issue ${id} not found`
         return null
       }
 
       if (data.id !== id) return null
       const listed = issues.value.find(issue => issue.id === id)
+      if (listed?.gates && !listed.gatesStale && listAtStart !== appliedList) {
+        data.gates = listed.gates
+        data.blockedBy = listed.blockedBy
+      } else {
+        retainSparseLinks(data, listed)
+      }
       if (listed && (listAtStart !== appliedList || data.assignee === listed.assignee)) {
         // A later list wins a race with show. A sparse show must not erase a known claim.
         if (listAtStart !== appliedList) data.assignee = listed.assignee
@@ -730,7 +758,12 @@ export function useIssues() {
     }
   }
 
+  // System gates may be browsed, but ordinary issue actions must not bypass gate confirmation.
+  const isGate = (id: string) => issues.value.some(row => row.id === id && row.type === 'gate')
+    || (selectedIssue.value?.id === id && selectedIssue.value.type === 'gate')
+
   const updateIssue = async (id: string, payload: UpdateIssuePayload) => {
+    if (isGate(id)) { error.value = t('gates.readonly'); return null }
     isUpdating.value = true
     error.value = null
 
@@ -742,6 +775,7 @@ export function useIssues() {
         localWriteNotifier?.()
         const index = issues.value.findIndex(i => i.id === id)
         if (index !== -1) {
+          retainSparseLinks(data, issues.value[index])
           issues.value[index] = data
         }
         if (selectedIssue.value?.id === id) {
@@ -761,6 +795,7 @@ export function useIssues() {
   }
 
   const closeIssue = async (id: string) => {
+    if (isGate(id)) { error.value = t('gates.readonly'); return false }
     const path = getPath()
     isLoading.value = true
     error.value = null
@@ -828,6 +863,7 @@ export function useIssues() {
   }
 
   const deleteIssue = async (id: string) => {
+    if (isGate(id)) { error.value = t('gates.readonly'); return false }
     isUpdating.value = true
     error.value = null
 
@@ -890,6 +926,7 @@ export function useIssues() {
   }
 
   const addDependency = async (issueId: string, blockerId: string) => {
+    if (isGate(issueId) || isGate(blockerId)) { error.value = t('gates.readonly'); return false }
     if (isUpdating.value) return false
 
     isUpdating.value = true
@@ -915,6 +952,7 @@ export function useIssues() {
   }
 
   const removeDependency = async (issueId: string, blockerId: string) => {
+    if (isGate(issueId) || isGate(blockerId)) { error.value = t('gates.readonly'); return false }
     if (isUpdating.value) return false
 
     isUpdating.value = true
@@ -948,6 +986,7 @@ export function useIssues() {
   }
 
   const addRelation = async (issueId: string, targetId: string, relationType: string) => {
+    if (isGate(issueId) || isGate(targetId)) { error.value = t('gates.readonly'); return false }
     if (isUpdating.value) return false
 
     isUpdating.value = true
@@ -973,6 +1012,7 @@ export function useIssues() {
   }
 
   const removeRelation = async (sourceId: string, targetId: string) => {
+    if (isGate(sourceId) || isGate(targetId)) { error.value = t('gates.readonly'); return false }
     if (isUpdating.value) return false
 
     isUpdating.value = true

@@ -6,7 +6,7 @@ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string, values?: object)
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 vi.mock('~/utils/bd-api', () => ({}))
 
-type IssueLabel = { id: string; title: string }
+type IssueLabel = { id: string; title: string; type?: string }
 
 async function setup(list: IssueLabel[] = [], fresh: IssueLabel | null = null) {
   vi.resetModules()
@@ -31,6 +31,7 @@ async function setup(list: IssueLabel[] = [], fresh: IssueLabel | null = null) {
     addDependency,
     removeDependency,
     selectedIssue,
+    issues: ref(list),
     filteredIssues: ref(list),
     async fetchIssue() {
       selectedIssue.value = fresh
@@ -121,4 +122,12 @@ it('reports conflicting attachment folders once for a multi-file copy', async ()
   await dialogs.handleAttachImage(['a.md', 'b.md'])
   expect(invoke).toHaveBeenCalledOnce()
   expect(error).toHaveBeenCalledWith(['notifications.issue.attachmentConflict', { full: 'demo-1', short: '1' }])
+})
+
+it('keeps gate records out of ordinary link target pickers', async () => {
+  const { dialogs } = await setup([{ id: 'g', title: 'Gate', type: 'gate' }, { id: 't', title: 'Task' }])
+  dialogs.openAddRelationDialog('demo-1')
+  dialogs.openAddBlockerDialog('demo-1')
+  expect(dialogs.addRelFilteredOptions.value.map(row => row.id)).toEqual(['t'])
+  expect(dialogs.addBlockerFilteredOptions.value.map(row => row.id)).toEqual(['t'])
 })

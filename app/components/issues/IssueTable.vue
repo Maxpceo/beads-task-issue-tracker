@@ -10,6 +10,7 @@ import {
   TableHeader,
   TableRow,
 } from '~/components/ui/table'
+import GateSummary from './GateSummary.vue'
 import TypeBadge from '~/components/issues/TypeBadge.vue'
 import StatusBadge from '~/components/issues/StatusBadge.vue'
 import PriorityBadge from '~/components/issues/PriorityBadge.vue'
@@ -620,6 +621,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                         </TooltipContent>
                       </Tooltip>
                     </div>
+                    <GateSummary v-if="col.id === 'title' && group.epic.gates?.length" :gates="group.epic.gates" />
                   </template>
 
                   <template v-else-if="col.id === 'status'">
@@ -706,7 +708,9 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                   <div v-if="group.inProgressChild && group.epic && !isExpanded(group.epic.id)" class="flex items-center gap-1.5 text-[10px] text-muted-foreground min-w-0">
                     <span class="text-primary">▸</span>
                     <span class="font-mono font-medium" :style="{ color: `var(--color-priority-${group.inProgressChild.priority})` }">{{ getShortId(group.inProgressChild.id) }}</span>
-                    <span class="truncate">{{ group.inProgressChild.title }}</span>
+                    <div class="truncate">{{ group.inProgressChild.title }}
+                      <GateSummary v-if="group.inProgressChild.gates?.length" :gates="group.inProgressChild.gates" />
+                    </div>
                   </div>
                 </TableCell>
               </TableRow>
@@ -773,6 +777,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
 
                     <template v-else-if="col.id === 'title'">
                       <span class="text-xs font-medium [overflow-wrap:anywhere]" :class="titleClass" :title="child.title">{{ child.title }}</span>
+                      <GateSummary v-if="child.gates?.length" :gates="child.gates" />
                     </template>
 
                     <template v-else-if="col.id === 'status'">
@@ -883,6 +888,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
 
                   <template v-else-if="col.id === 'title'">
                     <span class="text-xs font-medium [overflow-wrap:anywhere]" :class="titleClass" :title="issue.title">{{ issue.title }}</span>
+                    <GateSummary v-if="issue.gates?.length" :gates="issue.gates" />
                   </template>
 
                   <template v-else-if="col.id === 'status'">
@@ -994,6 +1000,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
 
               <template v-else-if="col.id === 'title'">
                 <span class="text-xs font-medium [overflow-wrap:anywhere]" :class="titleClass" :title="issue.title">{{ issue.title }}</span>
+                <GateSummary v-if="issue.gates?.length" :gates="issue.gates" />
               </template>
 
               <template v-else-if="col.id === 'status'">

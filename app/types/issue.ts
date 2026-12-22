@@ -43,7 +43,23 @@ export interface Relation {
   direction: string
 }
 
+/** bd gate timeout is a duration in nanoseconds, not a deadline. */
+export interface Gate {
+  id: string
+  kind?: string | null
+  status?: string | null
+  description?: string | null
+  target?: string | null
+  createdAt?: string | null
+  timeoutNs?: number | null
+  closeReason?: string | null
+}
+
 export interface Issue {
+  /** Undefined if the source cannot establish complete gate links. */
+  gates?: Gate[]
+  /** Retained for display only; not evidence of a write. */
+  gatesStale?: boolean
   id: string
   title: string
   description: string

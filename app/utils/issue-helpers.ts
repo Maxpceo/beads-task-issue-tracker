@@ -564,7 +564,9 @@ export function groupIssues(
       children: filteredChildren,
       childCount: allChildren.length,
       closedChildCount: allChildren.filter(c => c.status === 'closed').length,
-      inProgressChild: inProgressChild ? { id: inProgressChild.id, title: inProgressChild.title, priority: inProgressChild.priority } : undefined,
+      inProgressChild: inProgressChild ? {
+        id: inProgressChild.id, title: inProgressChild.title, priority: inProgressChild.priority, gates: inProgressChild.gates,
+      } : undefined,
     }
   }
 

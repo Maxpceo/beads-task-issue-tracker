@@ -57,7 +57,7 @@ const backTargetShortId = computed(() => {
     <h3 class="text-sm font-semibold line-clamp-2">{{ selectedIssue.title }}</h3>
 
     <!-- Action buttons -->
-    <div class="flex items-center justify-between pb-3">
+    <div v-if="selectedIssue.type !== 'gate'" class="flex items-center justify-between pb-3">
       <div class="flex items-center gap-1">
         <!-- Pin/unpin toggle -->
         <Button
