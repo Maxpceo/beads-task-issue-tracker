@@ -3089,6 +3089,51 @@ async fn bd_delete(id: String, options: CwdOptions) -> Result<serde_json::Value,
     Ok(serde_json::json!({ "success": true, "id": id }))
 }
 
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum HistorySource {
+    Events,
+    Comments,
+    Versions,
+}
+
+impl HistorySource {
+    fn command(self, id: &str) -> Result<(&'static str, Vec<String>), String> {
+        if !is_well_formed_issue_id(id) || id.starts_with('-') || id.contains(char::is_whitespace) || !id.contains('-') {
+            return Err("Invalid history issue ID".into());
+        }
+        Ok(match self {
+            Self::Events => ("history", vec![id.into(), "--events".into()]),
+            Self::Comments => ("comments", vec![id.into()]),
+            Self::Versions => ("history", vec![id.into()]),
+        })
+    }
+}
+
+/// Preserve gaps in the sequence. Never send unrelated snapshots or their full bodies to the UI.
+fn history_rows(source: HistorySource, id: &str, output: &str) -> Result<Vec<serde_json::Value>, String> {
+    let mut rows: Vec<serde_json::Value> = serde_json::from_str(output).map_err(|e| e.to_string())?;
+    for row in &mut rows {
+        if matches!(source, HistorySource::Versions) {
+            if row["Issue"]["id"] != id {
+                *row = serde_json::Value::Null;
+            } else if let Some(issue) = row["Issue"].as_object_mut() {
+                issue.retain(|key, _| key == "id" || key == "assignee");
+            }
+        } else if row["issue_id"] != id {
+            *row = serde_json::Value::Null;
+        }
+    }
+    Ok(rows)
+}
+
+#[tauri::command]
+async fn bd_history(id: String, cwd: String, source: HistorySource) -> Result<Vec<serde_json::Value>, String> {
+    let (command, args) = source.command(&id)?;
+    let output = execute_bd(command, &args, Some(&cwd))?;
+    history_rows(source, &id, &output)
+}
+
 #[tauri::command]
 async fn bd_comments_add(id: String, content: String, options: CwdOptions) -> Result<serde_json::Value, String> {
     let args = vec![id, content];
@@ -4973,6 +5018,7 @@ pub fn run() {
             bd_close,
             bd_delete,
             bd_comments_add,
+            bd_history,
             bd_dep_add,
             bd_dep_remove,
             bd_dep_add_relation,
@@ -5341,6 +5387,25 @@ exec "$BD_TEST_BINARY" "$@"
         raw.comment_count = None;
         raw.comments_omitted = Some(true);
         assert!(transform_issue(raw).comments_incomplete);
+    }
+
+    #[test]
+    fn history_reads_only_the_requested_issue_and_preserves_gaps() {
+        use HistorySource::*;
+        for id in ["", "--help", "add", "a-b c"] {
+            assert!(Comments.command(id).is_err());
+        }
+        assert_eq!(Events.command("a-b").unwrap(), ("history", vec!["a-b".into(), "--events".into()]));
+        assert_eq!(Versions.command("a-b").unwrap(), ("history", vec!["a-b".into()]));
+        assert_eq!(Comments.command("a-b").unwrap(), ("comments", vec!["a-b".into()]));
+        assert!(history_rows(Events, "a-b", "[]").unwrap().is_empty());
+        for bad in ["", "null", r#"{"error":"failed"}"#] {
+            assert!(history_rows(Events, "a-b", bad).is_err());
+        }
+        let rows = history_rows(Versions, "a-b", r#"[{"Issue":{"id":"a-b","title":"big","assignee":"B"}},null,{"Issue":{"id":"a-c"}}]"#).unwrap();
+        assert_eq!(rows[0]["Issue"], serde_json::json!({"id":"a-b","assignee":"B"}));
+        assert!(rows[1].is_null() && rows[2].is_null());
+        assert!(history_rows(Comments, "a-b", r#"[{"issue_id":"a-c"}]"#).unwrap()[0].is_null());
     }
 
     #[test]

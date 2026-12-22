@@ -42,6 +42,14 @@ The app watches the project's `.beads` directory for changes made by AI agents o
 - **Add/remove relations** (`relates-to`, `duplicates`, `supersedes`, `caused-by`, etc.) between any issues, including closed ones
 - **Issue relations** supported by `bd`
 
+### Issue history
+
+Open **History** in an issue to see `bd history ID --events` alongside `bd comments ID`. Expand a change to compare reported fields. Missing patch keys are not deletions. The author is the event actor, not the commit author. Events with matching timestamps have no known relative order.
+
+**Assignments** follows `bd history ID` versions. Consecutive snapshots with the same assignee form one period; unassigning or switching ends it. Returning to a previous assignee starts another period. These are not work durations. The current assignee comes from the card. Click a shortened identifier to copy its full value.
+
+History reads are on demand. Return to **Card** without losing a draft, then reopen a tab to refresh. Errors identify the unavailable source; partial versions do not produce assignment totals.
+
 ### Gate waits
 
 The table summarizes open Gate conditions under the task title. Details show the linked IDs, states, reasons and targets separately from ordinary blockers. Create a `human` wait with a reason, a `timer` in positive whole seconds, or `gh:run`, `gh:pr` and `bead` waits with a target ID. An expired timer can still be open. Opening or refreshing a task never runs a Gate check or contacts GitHub.

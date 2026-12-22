@@ -6,6 +6,8 @@ import { logFrontend } from '~/utils/bd-api'
 import { useProjectProfile } from '~/composables/useProjectProfile'
 import { setLocalWriteNotifier, isProjectSwitching, beginProjectSwitch, endProjectSwitch } from '~/composables/useIssues'
 import { useGates } from '~/composables/useGates'
+import { useIssueHistory } from '~/composables/useIssueHistory'
+import IssueHistory from '~/components/details/IssueHistory.vue'
 import { provideOwnerDisplay } from '~/composables/useOwnerDisplay'
 import { groupOwners } from '~/utils/owners'
 import { watchDebounced } from '@vueuse/core'
@@ -424,6 +426,10 @@ const {
   confirmRemoveDependency, openAddBlockerDialog, openAddRelationDialog, confirmRemoveRelation,
   bdDotNotationParent, availableIssuesForDeps, availableRelationTypes, initRelationTypes,
 } = useIssueDialogs()
+
+const historyControls = useIssueHistory(beadsPath, selectedIssue)
+const showCard = computed(() => historyControls.state.tab === 'card')
+watch([isCreatingNew, isEditMode], () => historyControls.open('card'), { flush: 'sync' })
 
 const leftSidebarStateBeforeEdit = ref<boolean | null>(null)
 
@@ -1260,9 +1266,12 @@ watch(
             @navigate-back="handleNavigateBack"
           />
 
+          <IssueHistory v-if="selectedIssue && !isCreatingNew" :issue="selectedIssue" :controls="historyControls" />
+
           <!-- Form mode: form gère son propre scroll -->
-          <div v-if="isEditMode || isCreatingNew" class="flex-1 min-h-0 p-4 overflow-hidden">
+          <div v-if="isEditMode || isCreatingNew" v-show="showCard" class="flex-1 min-h-0 p-4 overflow-hidden">
             <IssueForm
+              :key="beadsPath"
               :issue="isCreatingNew ? null : selectedIssue"
               :is-new="isCreatingNew"
               :is-saving="isUpdating"
@@ -1277,7 +1286,7 @@ watch(
           </div>
 
           <!-- Preview mode: ScrollArea pour le contenu -->
-          <ScrollArea v-else class="flex-1 min-h-0">
+          <ScrollArea v-else v-show="showCard" class="flex-1 min-h-0">
             <div class="p-4">
               <div v-if="selectedIssue">
                 <IssuePreview
@@ -1296,6 +1305,7 @@ watch(
                   @remove-relation="confirmRemoveRelation"
                 />
                 <CommentSection
+                  :key="JSON.stringify([beadsPath, selectedIssue.id])"
                   class="mt-3"
                   :comments="selectedIssue.comments || []"
                   :incomplete="selectedIssue.commentsIncomplete"
@@ -1447,9 +1457,12 @@ watch(
           @navigate-back="handleNavigateBack"
         />
 
+        <IssueHistory v-if="selectedIssue && !isCreatingNew" :issue="selectedIssue" :controls="historyControls" />
+
         <!-- Form mode: form gère son propre scroll -->
-        <div v-if="isEditMode || isCreatingNew" class="flex-1 min-h-0 p-4 overflow-hidden">
+        <div v-if="isEditMode || isCreatingNew" v-show="showCard" class="flex-1 min-h-0 p-4 overflow-hidden">
           <IssueForm
+            :key="beadsPath"
             :issue="isCreatingNew ? null : selectedIssue"
             :is-new="isCreatingNew"
             :is-saving="isUpdating"
@@ -1463,7 +1476,7 @@ watch(
         </div>
 
         <!-- Preview mode: ScrollArea pour le contenu -->
-        <ScrollArea v-else class="flex-1 min-h-0">
+        <ScrollArea v-else v-show="showCard" class="flex-1 min-h-0">
           <div class="p-4">
             <div v-if="selectedIssue">
               <IssuePreview
@@ -1482,6 +1495,7 @@ watch(
                 @remove-relation="confirmRemoveRelation"
               />
               <CommentSection
+                :key="JSON.stringify([beadsPath, selectedIssue.id])"
                 class="mt-3"
                 :comments="selectedIssue.comments || []"
                 :incomplete="selectedIssue.commentsIncomplete"

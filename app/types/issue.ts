@@ -11,6 +11,15 @@ export type BuiltInStatus = 'open' | 'in_progress' | 'blocked' | 'closed' | 'def
 export type IssueStatus = BuiltInStatus | (string & {})
 export type IssuePriority = 'p0' | 'p1' | 'p2' | 'p3' | 'p4'
 
+/** Raw bd history sources. Null rows mark missing or mismatched records. */
+export interface HistorySources {
+  events: { event_type: string; created_at: string; actor?: string; old_value?: string; new_value?: string; comment?: string; comment_id?: string | number }
+  comments: { id: string | number; author: string; created_at: string; text: string }
+  versions: { CommitDate: string; Issue: { id: string; assignee?: string } }
+}
+
+export type HistoryRows<K extends keyof HistorySources> = (HistorySources[K] | null)[]
+
 export interface Comment {
   id: string
   author: string

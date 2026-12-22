@@ -1,4 +1,37 @@
 {
+  "history": {
+    "card": "Card",
+    "history": "History",
+    "assignments": "Assignments",
+    "current": "Currently assigned",
+    "people": "Assignees: {count}",
+    "periods": "Assignments: {count}",
+    "loading": "Loading history…",
+    "partial": "Some history records are missing or incomplete.",
+    "events": "Cannot read events",
+    "comments": "Cannot read comments",
+    "versions": "Cannot read versions",
+    "retry": "Retry",
+    "noAssignments": "No assignments in available versions.",
+    "latest": "Latest version",
+    "order": "Newest first. Events with the same timestamp are unordered.",
+    "empty": "No events or comments.",
+    "author": "Author",
+    "unknown": "Unknown",
+    "cleared": "Empty",
+    "changes": "Before and after",
+    "before": "Before",
+    "after": "After",
+    "types": {
+      "created": "Created",
+      "updated": "Updated",
+      "comment": "Comment",
+      "label_added": "Label added",
+      "label_removed": "Label removed",
+      "closed": "Closed",
+      "reopened": "Reopened"
+    }
+  },
   "gates": {
     "closeReason": "Closure reason",
     "readonly": "Use the Gate controls on the blocked task.",

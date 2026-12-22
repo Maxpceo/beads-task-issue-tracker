@@ -1,4 +1,4 @@
-import type { Issue, CreateIssuePayload, UpdateIssuePayload } from '~/types/issue'
+import type { Issue, CreateIssuePayload, UpdateIssuePayload, HistoryRows, HistorySources } from '~/types/issue'
 import { invoke } from '@tauri-apps/api/core'
 import { matchProbeProject } from '~/utils/probe-adapter'
 import type { ProbeMetricsResponse, ProbeProject } from '~/utils/probe-adapter'
@@ -478,6 +478,12 @@ export async function bdReady(path?: string): Promise<Issue[]> {
 export async function bdStatus(path?: string): Promise<unknown> {
   if (!isTauri()) throw new Error('IPC_UNAVAILABLE')
   return invoke('bd_status', { options: { cwd: path } })
+}
+
+/** Read one source independently so a failed read cannot erase the others. */
+export async function bdHistory<K extends keyof HistorySources>(id: string, cwd: string, source: K): Promise<HistoryRows<K>> {
+  if (!isTauri()) throw new Error('IPC_UNAVAILABLE')
+  return invoke('bd_history', { id, cwd, source })
 }
 
 export async function bdShow(id: string, path?: string): Promise<Issue | null> {
