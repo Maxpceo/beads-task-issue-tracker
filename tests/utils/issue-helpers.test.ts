@@ -680,7 +680,7 @@ describe('groupIssues', () => {
     const all = [epic, child]
 
     const result = groupIssues(all, all)
-    expect(result[0]!.inProgressChild).toEqual({ id: 'e.1', title: 'Test issue', priority: 'p1' })
+    expect(result[0]!.inProgressChild).toEqual({ id: 'e.1', title: 'Test issue', priority: 'p1', status: 'in_progress' })
   })
 
   it('sorts children by numeric suffix', () => {

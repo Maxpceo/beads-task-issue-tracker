@@ -50,6 +50,12 @@ Open **History** in an issue to see `bd history ID --events` alongside `bd comme
 
 History reads are on demand. Return to **Card** without losing a draft, then reopen a tab to refresh. Errors identify the unavailable source; partial versions do not produce assignment totals.
 
+### Deadlines and deferral
+
+In **Dates**, choose a shortcut or enter a local date and time. Deadlines are independent of deferral. Defer until a future time, defer indefinitely, or return to `open` early. Deferring ends an active claim; Tracker does not reclaim the issue. A timed return is confirmed by bd, not by the clock alone. If verification fails, refresh before retrying.
+
+**Overdue** replaces the current filters with the dashboard’s matching tasks, including deferred tasks but not closed ones. The count updates as deadlines pass; partial results are marked.
+
 ### Gate waits
 
 The table summarizes open Gate conditions under the task title. Details show the linked IDs, states, reasons and targets separately from ordinary blockers. Create a `human` wait with a reason, a `timer` in positive whole seconds, or `gh:run`, `gh:pr` and `bead` waits with a target ID. An expired timer can still be open. Opening or refreshing a task never runs a Gate check or contacts GitHub.

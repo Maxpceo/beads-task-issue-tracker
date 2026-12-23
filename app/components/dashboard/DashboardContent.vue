@@ -23,6 +23,9 @@ import type { KpiFilter } from '~/utils/issue-helpers'
 const props = withDefaults(defineProps<{
   owners: ReturnType<typeof groupOwners>
   slot: MergeSlot | { state: 'loading' | 'error' }
+  overdueCount: number
+  overduePartial: boolean
+  overdueOnly: boolean
   partial: boolean
   assignees: string[]
   stats: DashboardStats | null
@@ -43,6 +46,7 @@ const props = withDefaults(defineProps<{
 })
 
 const emit = defineEmits<{
+  overdue: []
   owner: [name: string]
   'select-issue': [issue: Issue]
   'kpi-click': [kpi: KpiFilter]
@@ -80,6 +84,10 @@ const isReadyCollapsed = useProjectStorage('readyCollapsed', true)
       </div>
     </TooltipProvider>
 
+    <button class="flex w-full flex-wrap justify-between gap-1 rounded border p-2 text-xs font-semibold hover:bg-accent aria-pressed:ring-2 focus-visible:ring-2" :aria-pressed="overdueOnly" @click="emit('overdue')">
+      <span>{{ $t('dates.overdue') }}</span>
+      <span>{{ overdueCount }} {{ overduePartial ? $t('owners.partial') : '' }}</span>
+    </button>
     <section class="space-y-2 text-xs text-foreground">
       <button class="flex w-full items-center gap-2 text-foreground hover:underline" :aria-expanded="!isOwnersCollapsed" @click="isOwnersCollapsed = !isOwnersCollapsed">
         <span aria-hidden="true">{{ isOwnersCollapsed ? '›' : '⌄' }}</span>

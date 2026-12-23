@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import IssueDates from './IssueDates.vue'
+import type { DateControls } from '~/composables/useIssueDates'
 import IssueGates from './IssueGates.vue'
 import type { GateControls } from '~/composables/useGates'
 import { isSystemIssueType } from '~/types/issue'
@@ -26,6 +28,7 @@ const isNeon = computed(() => currentTheme.value.id === 'neon')
 
 const props = defineProps<{
   issue: Issue
+  dateControls?: DateControls
   gateControls?: GateControls
   holder?: string
   readonly?: boolean
@@ -401,6 +404,7 @@ const formatEstimate = (minutes: number) => {
 
 <template>
   <div class="space-y-3">
+    <IssueDates v-if="dateControls && !isSystemIssueType(issue.type)" :issue="issue" :controls="dateControls" :readonly="readonly" />
     <IssueGates v-if="gateControls && !isSystemIssueType(issue.type)" :issue="issue" :controls="gateControls" :readonly="readonly" />
     <!-- Attachments Section (images from externalRef) -->
     <div>

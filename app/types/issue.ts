@@ -78,6 +78,9 @@ export interface Issue {
   assignee?: string
   heartbeatAt?: string | null
   leaseExpiresAt?: string | null
+  /** null is an explicit absence; undefined is an unknown source. */
+  dueAt?: string | null
+  deferUntil?: string | null
   listIncomplete?: boolean
   labels: string[]
   createdAt: string

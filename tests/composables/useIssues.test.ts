@@ -4,7 +4,9 @@ import type { Issue } from '~/types/issue'
 import { makeDeferred } from '../helpers/deferred'
 import { useFilters } from '~/composables/useFilters'
 import { useExclusionFilters } from '~/composables/useExclusionFilters'
-import { bdAddRelation, bdRemoveRelation, bdAddDependency, bdAddComment, bdCheckChanged, bdCreate, bdDelete, bdPollData, bdList, bdRemoveDependency, bdShow, bdClose, bdUpdate, logFrontend } from '~/utils/bd-api'
+import { usePollScheduler } from '~/composables/usePollScheduler'
+import { useIssueDates, watchDeferredWake } from '~/composables/useIssueDates'
+import { bdIssueDate, bdAddRelation, bdRemoveRelation, bdAddDependency, bdAddComment, bdCheckChanged, bdCreate, bdDelete, bdPollData, bdList, bdRemoveDependency, bdShow, bdClose, bdUpdate, logFrontend } from '~/utils/bd-api'
 import type { PollData } from '~/utils/bd-api'
 
 // Мокируем все composable-зависимости useIssues до импорта
@@ -26,6 +28,7 @@ vi.mock('vue-i18n', () => ({
 }))
 
 vi.mock('~/utils/bd-api', () => ({
+  bdIssueDate: vi.fn(),
   bdList: vi.fn().mockResolvedValue([]),
   bdCount: vi.fn().mockResolvedValue({ count: 0, lastUpdated: null }),
   bdShow: vi.fn().mockResolvedValue(null),
@@ -941,5 +944,213 @@ describe('gate verification reads', () => {
     expect(await removeDependency('g', 't')).toBe(false)
     for (const command of [bdAddRelation, bdRemoveRelation, bdAddDependency, bdRemoveDependency]) expect(command).not.toHaveBeenCalled()
     expect(await addRelation('t', 'other', 'related')).toBe(true)
+  })
+})
+
+describe('issue dates and overdue selection', () => {
+  const dueAt = '2020-03-03T01:00:00Z'
+  const child = { ...makeIssue('a-1.1', 'deferred'), dueAt, deferUntil: null }
+  beforeEach(() => {
+    resetForTests()
+    beadsPathRef.value = '/test/project'
+    vi.mocked(bdIssueDate).mockReset()
+  })
+
+  it('uses the exact dashboard IDs and refreshes the card without updatedAt changes', async () => {
+    const api = useIssues()
+    const parent = { ...makeIssue('a-1'), type: 'epic', dueAt: null }
+    const rows = [parent, { ...child }, { ...child, id: 'g-1', type: 'gate' }]
+    vi.mocked(bdPollData).mockResolvedValueOnce({ openIssues: rows, closedIssues: [], readyIssues: [] })
+    api.dashboard.updateFromPollData((await api.fetchPollData())!)
+    api.overdueOnly.value = true
+    expect([...api.overdue.value.ids]).toEqual([child.id])
+    expect(api.groupedIssues.value[0]?.epic).toBeNull()
+    api.selectIssue({ ...child })
+    const pending = makeDeferred<Issue>()
+    vi.mocked(bdShow).mockReturnValueOnce(pending.promise)
+    const detail = api.fetchIssue(child.id)
+    vi.mocked(bdList).mockResolvedValueOnce([{ ...child, dueAt: null }])
+    await api.fetchIssues()
+    pending.resolve({ ...child })
+    await detail
+    expect(api.selectedIssue.value?.dueAt).toBeNull()
+    expect(api.filteredIssues.value).toEqual([])
+  })
+
+  it('retains both dates from the list on sparse show until a full read clears them', async () => {
+    const api = useIssues()
+    const dated = { ...child, deferUntil: '2035-02-01T01:00:00Z' }
+    const cleared = { ...child, dueAt: null, deferUntil: null }
+    api.issues.value = [dated]
+    vi.mocked(bdShow).mockResolvedValueOnce({ ...cleared })
+    await api.fetchIssue(child.id)
+    expect(api.selectedIssue.value).toMatchObject(dated)
+    vi.mocked(bdList).mockResolvedValueOnce([cleared])
+    await api.fetchIssues()
+    expect(api.selectedIssue.value).toMatchObject({ dueAt: null, deferUntil: null })
+  })
+
+  it('counts all epic children without previewing non-overdue work', () => {
+    const api = useIssues()
+    api.issues.value = [{ ...makeIssue('a-1'), type: 'epic', dueAt }, { ...child },
+      makeIssue('a-1.2', 'in_progress'), makeIssue('a-1.3', 'closed')]
+    api.dashboard.updateFromPollData({ readyIssues: [] })
+    api.overdueOnly.value = true
+    const group = api.groupedIssues.value.find(g => g.epic?.id === 'a-1')!
+    expect(group.childCount).toBe(3)
+    expect(group.closedChildCount).toBe(1)
+    expect(group.inProgressChild).toBeUndefined()
+    expect(group.children.map(c => c.id)).toEqual([child.id])
+  })
+
+  it('does not rewrite an untouched minute, or overwrite a later external change', async () => {
+    const api = useIssues()
+    api.selectIssue({ ...child, dueAt: '2026-11-01T01:30:42-05:00' })
+    const dates = useIssueDates(beadsPathRef, api.selectedIssue, vi.fn(), vi.fn())
+    dates.edit('due')
+    await dates.save()
+    expect(dates.state.field).toBeNull()
+    dates.edit('due')
+    dates.quickPick(1)
+    api.selectedIssue.value!.dueAt = '2026-11-01T01:30:42-04:00'
+    await dates.save()
+    expect(dates.state.error).toBe('dates.unknown')
+    expect(bdIssueDate).not.toHaveBeenCalled()
+  })
+
+  it('preserves quick-pick seconds and the instant across a repeated hour', async () => {
+    const api = useIssues()
+    api.selectIssue({ ...child })
+    const dates = useIssueDates(beadsPathRef, api.selectedIssue, vi.fn().mockResolvedValue(null), vi.fn())
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-01T01:30:42-04:00'))
+    try {
+      dates.edit('due')
+      dates.quickPick(1)
+      await dates.save()
+      const action = vi.mocked(bdIssueDate).mock.calls[0]![2]
+      expect('at' in action && Date.parse(action.at)).toBe(Date.parse('2026-11-01T01:30:42-05:00'))
+    } finally { clock.mockRestore() }
+  })
+
+  it('returns to the editable input when confirmation outlives the chosen return', async () => {
+    const api = useIssues()
+    api.selectIssue({ ...child })
+    const dates = useIssueDates(beadsPathRef, api.selectedIssue, vi.fn(), vi.fn())
+    dates.edit('defer')
+    dates.quickPick(1)
+    const input = dates.state.input
+    await dates.save()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 7200000)
+    try {
+      await dates.submit(dates.state.pending!)
+      expect(dates.state).toMatchObject({ field: 'defer', input, pending: null, error: 'dates.past' })
+      expect(bdIssueDate).not.toHaveBeenCalled()
+    } finally { clock.mockRestore() }
+  })
+
+  it.each([false, true])('invalidates superseded Ready unless a newer snapshot was published: %s', async (newer) => {
+    const api = useIssues()
+    api.selectIssue({ ...child })
+    api.dashboard.updateFromPollData({ readyIssues: [child] })
+    const pending = makeDeferred<PollData>()
+    vi.mocked(bdIssueDate).mockResolvedValueOnce({ ...child, dueAt: null })
+    vi.mocked(bdPollData).mockReturnValueOnce(pending.promise)
+    const dates = useIssueDates(beadsPathRef, api.selectedIssue, api.fetchPollData, api.dashboard.updateFromPollData)
+    const write = dates.submit({ kind: 'clearDue' })
+    await Promise.resolve()
+    vi.mocked(bdList).mockResolvedValueOnce([{ ...child, dueAt: null }])
+    await api.fetchIssues()
+    if (newer) api.dashboard.updateFromPollData({ readyIssues: [makeIssue('new')] })
+    pending.resolve({ openIssues: [], closedIssues: [], readyIssues: [] })
+    await write
+    expect(api.dashboard.error.value).toBe(newer ? null : 'dates.unknown')
+    expect(api.dashboard.readyIssues.value.map(i => i.id)).toEqual(newer ? ['new'] : [])
+    expect(bdIssueDate).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([false, true])('queues one wake behind a running poll unless the project changes: %s', async (switchProject) => {
+    const path = ref('a')
+    const pending = ref(false)
+    const busy = ref(false)
+    const first = makeDeferred<void>()
+    const poll = vi.fn(async () => {
+      busy.value = true
+      try { await first.promise } finally { busy.value = false }
+    })
+    const scheduler = usePollScheduler(poll)
+    watchDeferredWake(path, pending, busy, scheduler.requestImmediatePoll)
+    scheduler.requestImmediatePoll()
+    pending.value = true
+    if (switchProject) path.value = 'b'
+    first.resolve()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(poll).toHaveBeenCalledTimes(switchProject ? 1 : 2)
+    expect(scheduler.stats.skipped).toBe(0)
+    scheduler.stop()
+  })
+
+  it('keeps input on failure, never retries a write and does not infer Ready', async () => {
+    const api = useIssues()
+    api.selectIssue({ ...child })
+    const dates = useIssueDates(beadsPathRef, api.selectedIssue, api.fetchPollData, api.dashboard.updateFromPollData)
+    dates.edit('due')
+    dates.state.input = '2030-01-02T03:04'
+    vi.mocked(bdIssueDate).mockRejectedValueOnce(new Error('refused'))
+    vi.mocked(bdPollData).mockResolvedValueOnce({ openIssues: [{ ...child }], closedIssues: [], readyIssues: null, readyError: 'unavailable' })
+    await dates.save()
+    expect(dates.state.error).toContain('refused')
+    expect(dates.state.input).toBe('2030-01-02T03:04')
+    expect(api.dashboard.error.value).toBe('unavailable')
+    expect(bdIssueDate).toHaveBeenCalledTimes(1)
+    expect(bdPollData).toHaveBeenLastCalledWith('/test/project', true)
+  })
+
+  it('rejects past returns, cancels claim warnings and ignores a late write after A → B → A', async () => {
+    const api = useIssues()
+    api.selectIssue({ ...child, status: 'in_progress' })
+    const update = vi.fn()
+    const poll = vi.fn()
+    const dates = useIssueDates(beadsPathRef, api.selectedIssue, poll, update)
+    await dates.submit({ kind: 'defer', at: dueAt })
+    expect(dates.state.error).toBe('dates.past')
+    await dates.submit({ kind: 'indefinite' })
+    expect(dates.state.pending).not.toBeNull()
+    dates.cancel()
+    expect(bdIssueDate).not.toHaveBeenCalled()
+    const pending = makeDeferred<Issue>()
+    vi.mocked(bdIssueDate).mockReturnValueOnce(pending.promise)
+    const write = dates.submit({ kind: 'clearDue' })
+    beadsPathRef.value = '/other'
+    beadsPathRef.value = '/test/project'
+    pending.resolve({ ...child })
+    await write
+    expect(poll).not.toHaveBeenCalled()
+    expect(update).not.toHaveBeenCalled()
+    expect(dates.state.busy).toBe(false)
+  })
+})
+
+describe('date poll reconciliation', () => {
+  it('updates dates without updatedAt, keeps partial values and accepts confirmed removal', async () => {
+    resetForTests()
+    const api = useIssues()
+    const row = { ...makeIssue('a-1'), dueAt: null, deferUntil: null }
+    const dueAt = '2020-03-03T01:00:00Z'
+    const poll = async (item: Issue) => {
+      vi.mocked(bdPollData).mockResolvedValueOnce({ openIssues: [item], closedIssues: [], readyIssues: [] })
+      api.dashboard.updateFromPollData((await api.fetchPollData())!)
+    }
+    await poll({ ...row })
+    api.selectIssue({ ...row })
+    await poll({ ...row, dueAt })
+    expect(api.selectedIssue.value?.dueAt).toBe(dueAt)
+    expect(api.overdue.value.ids.has(row.id)).toBe(true)
+    await poll({ ...row, listIncomplete: true })
+    expect(api.listIncomplete.value).toBe(true)
+    expect(api.selectedIssue.value?.dueAt).toBe(dueAt)
+    await poll({ ...row })
+    expect(api.listIncomplete.value).toBe(false)
+    expect(api.selectedIssue.value?.dueAt).toBeNull()
+    expect(api.overdue.value.ids.size).toBe(0)
   })
 })

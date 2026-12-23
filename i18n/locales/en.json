@@ -1,4 +1,26 @@
 {
+  "dates": {
+    "title": "Dates",
+    "due": "Due",
+    "defer": "Return to work",
+    "overdue": "Overdue",
+    "none": "No deadline",
+    "indefinite": "Indefinitely",
+    "active": "Not deferred",
+    "unavailable": "Unknown date",
+    "changeDue": "Change deadline",
+    "changeDefer": "Defer",
+    "return": "Return now",
+    "hours": "+{hours} h",
+    "clear": "Remove deadline",
+    "invalid": "Enter a valid local date and time.",
+    "past": "Return time must be in the future.",
+    "conflict": "Return is at or after the deadline. Continue?",
+    "claim": "Deferring ends the current claim. The issue will return to open without reclaiming it. Continue?",
+    "unknown": "Could not verify the change. Refresh before retrying.",
+    "ready": "Returned to open · Ready",
+    "notReady": "Returned to open · Not in Ready"
+  },
   "history": {
     "card": "Card",
     "history": "History",

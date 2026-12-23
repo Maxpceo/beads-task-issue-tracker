@@ -399,17 +399,24 @@ export interface GateCheck {
   failed: boolean
 }
 
-function gateCommand<T>(command: string, cwd: string, id: string, args: Record<string, unknown>) {
+function issueCommand<T>(command: string, cwd: string, id: string, args: Record<string, unknown>) {
   if (!isTauri() || isProbeEnabled() || !cwd || cwd === '.' || !id) throw new Error('IPC_UNAVAILABLE')
   return invoke<T>(command, { cwd, id, ...args })
 }
 
+export type DateAction = { kind: 'due' | 'defer'; at: string } | { kind: 'clearDue' | 'indefinite' | 'undefer' }
+
+export function bdIssueDate(cwd: string, issue: Issue, action: DateAction) {
+  const { status, assignee, dueAt, deferUntil } = issue
+  return issueCommand<Issue>('bd_issue_date', cwd, issue.id, { action, expected: { status, assignee, dueAt, deferUntil } })
+}
+
 export const bdGateCreate = (cwd: string, id: string, input: GateInput) =>
-  gateCommand<string>('bd_gate_create', cwd, id, { input })
+  issueCommand<string>('bd_gate_create', cwd, id, { input })
 export const bdGateCheck = (cwd: string, id: string, mode: 'preview' | 'confirmed', preview?: GateCheck['scope']) =>
-  gateCommand<GateCheck>('bd_gate_check', cwd, id, { dryRun: mode === 'preview', confirmed: mode === 'confirmed', preview })
+  issueCommand<GateCheck>('bd_gate_check', cwd, id, { dryRun: mode === 'preview', confirmed: mode === 'confirmed', preview })
 export const bdGateResolve = (cwd: string, id: string, gateId: string, kind: string, confirmed: boolean, reason?: string) =>
-  gateCommand<void>('bd_gate_resolve', cwd, id, { gateId, kind, confirmed, reason })
+  issueCommand<void>('bd_gate_resolve', cwd, id, { gateId, kind, confirmed, reason })
 
 export async function bdPollData(path?: string, fresh = false): Promise<PollData> {
   if (!isTauri()) throw new Error('IPC_UNAVAILABLE')

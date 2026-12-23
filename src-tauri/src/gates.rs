@@ -114,7 +114,7 @@ impl CheckScope {
     }
 }
 
-fn verify(state: &Mutex<WatcherState>, cwd: &str, id: &str) -> Result<(CheckScope, Issue), String> {
+pub(super) fn verify(state: &Mutex<WatcherState>, cwd: &str, id: &str) -> Result<(CheckScope, Issue), String> {
     let scope = CheckScope {
         generation: session(state, cwd)?,
         directory: verify_project_context(cwd)?,
@@ -136,7 +136,7 @@ fn verify(state: &Mutex<WatcherState>, cwd: &str, id: &str) -> Result<(CheckScop
     Ok((scope, issue))
 }
 
-fn run(
+pub(super) fn run(
     state: &Mutex<WatcherState>,
     scope: &CheckScope,
     cwd: &str,

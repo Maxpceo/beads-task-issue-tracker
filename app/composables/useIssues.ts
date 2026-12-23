@@ -4,6 +4,7 @@ import type { Issue, CreateIssuePayload, UpdateIssuePayload } from '~/types/issu
 import { useNotification } from '~/composables/useNotification'
 import { bdList, bdCount, bdShow, bdCreate, bdUpdate, bdClose, bdDelete, bdAddComment, bdAddDependency, bdRemoveDependency, bdAddRelation, bdRemoveRelation, bdCheckChanged, bdPollData, bdPollDataCached, logFrontend, type BdListOptions, type PollData } from '~/utils/bd-api'
 import { useProjectStorage } from '~/composables/useProjectStorage'
+import { overdueSelection } from '~/utils/issue-dates'
 import { useDashboard } from '~/composables/useDashboard'
 import {
   deduplicateIssues,
@@ -41,7 +42,7 @@ export interface IssueGroup {
   children: Issue[]   // child issues of the epic
   childCount: number
   closedChildCount: number
-  inProgressChild?: Pick<Issue, 'id' | 'title' | 'priority' | 'gates'>
+  inProgressChild?: Pick<Issue, 'id' | 'title' | 'priority' | 'gates' | 'status' | 'dueAt' | 'deferUntil'>
 }
 
 // Notifier for local write operations — armed by index.vue via setLocalWriteNotifier()
@@ -54,6 +55,7 @@ export function setLocalWriteNotifier(fn: (() => void) | null) {
 
 // Shared state across all components (singleton pattern)
 const issues = ref<Issue[]>([])
+const overdueOnly = ref(false)
 const readyOnly = ref(false)
 const selectedIssue = ref<Issue | null>(null)
 let detailRequest = 0
@@ -73,8 +75,8 @@ function retainSparseLinks(row: Issue, previous?: Issue) {
   }
 }
 
-function claimFields(issue: Issue) {
-  return [issue.assignee, issue.heartbeatAt, issue.leaseExpiresAt]
+function liveFields(issue: Issue) {
+  return [issue.assignee, issue.heartbeatAt, issue.leaseExpiresAt, issue.dueAt, issue.deferUntil, issue.listIncomplete]
 }
 const isLoading = ref(false)
 const isUpdating = ref(false)
@@ -112,6 +114,7 @@ export async function endProjectSwitch() {
 export function resetForTests() {
   issues.value = []
   listIncomplete.value = true
+  overdueOnly.value = false
   readyOnly.value = false
   selectedIssue.value = null
   isLoading.value = false
@@ -255,6 +258,8 @@ export function useIssues() {
   const { exclusions } = useExclusionFilters()
   const { pinnedIssueIds } = usePinnedIssues()
   const dashboard = useDashboard(issues)
+  const now = ref(Date.now())
+  const overdue = computed(() => overdueSelection(dashboard.visibleIssues.value ?? [], now.value))
 
   // Helper to get the current path for IPC
   const getPath = () => beadsPath.value && beadsPath.value !== '.' ? beadsPath.value : undefined
@@ -267,9 +272,11 @@ export function useIssues() {
     if (partial) {
       const known = existing ?? new Map(issues.value.map(issue => [issue.id, issue]))
       for (const row of rows) {
-        if (!row.listIncomplete || !row.assignee) continue
+        if (!row.listIncomplete) continue
         const previous = known.get(row.id) ?? (selectedIssue.value?.id === row.id ? selectedIssue.value : null)
-        if (!previous || previous.assignee !== row.assignee) continue
+        row.dueAt ??= previous?.dueAt
+        row.deferUntil ??= previous?.deferUntil
+        if (!row.assignee || !previous || previous.assignee !== row.assignee) continue
         row.heartbeatAt ??= previous.heartbeatAt
         row.leaseExpiresAt ??= previous.leaseExpiresAt
       }
@@ -292,6 +299,9 @@ export function useIssues() {
       current.gatesStale = row.gatesStale
       current.blockedBy = row.blockedBy
     }
+    current.status = row.status
+    current.dueAt = row.dueAt
+    current.deferUntil = row.deferUntil
     current.assignee = row.assignee
     current.heartbeatAt = row.heartbeatAt
     current.leaseExpiresAt = row.leaseExpiresAt
@@ -345,7 +355,7 @@ export function useIssues() {
 
       const canDiff = prepareList(newIssues)
       // A manual read can supply searchable comments missing from the same poll revision.
-      const signature = (i: Issue) => [i.id, i.updatedAt, i.commentCount, i.comments?.length ?? 0, ...claimFields(i), i.gates, i.gatesStale, i.blockedBy]
+      const signature = (i: Issue) => [i.id, i.updatedAt, i.status, i.commentCount, i.comments?.length ?? 0, ...liveFields(i), i.gates, i.gatesStale, i.blockedBy]
       const currentSignature = JSON.stringify(issues.value.map(signature))
       const newSignature = JSON.stringify(newIssues.map(signature))
 
@@ -452,7 +462,7 @@ export function useIssues() {
 
       // Only update if data actually changed
       // Signature includes status+priority+title so probe mode (no updatedAt) still detects changes
-      const sig = (i: Issue) => JSON.stringify([i.id, i.updatedAt, i.status, i.priority, i.commentCount, i.title, ...claimFields(i), i.gates, i.gatesStale, i.blockedBy])
+      const sig = (i: Issue) => JSON.stringify([i.id, i.updatedAt, i.status, i.priority, i.commentCount, i.title, ...liveFields(i), i.gates, i.gatesStale, i.blockedBy])
       const currentSignature = JSON.stringify(issues.value.map(sig))
       const newSignature = JSON.stringify(newIssues.map(sig))
 
@@ -593,8 +603,9 @@ export function useIssues() {
   }
 
   const showingReady = computed(() => readyOnly.value && !filters.value.search?.trim())
-  const filteredIssues = computed(() =>
-    filterIssuesPure(
+  const filteredIssues = computed(() => overdueOnly.value
+    ? issues.value.filter(row => overdue.value.ids.has(row.id))
+    : filterIssuesPure(
       issues.value, filters.value, exclusions.value, workflowStatuses.value,
       showingReady.value ? dashboard.readyIssues.value : undefined,
     )
@@ -616,10 +627,16 @@ export function useIssues() {
   })
 
   // Computed for hierarchical grouping of epics and their children
-  const groupedIssues = computed((): IssueGroup[] =>
-    // Do not restore an unready parent epic into the Ready result.
-    groupIssuesPure(paginatedIssues.value, issues.value, !showingReady.value && !filters.value.assignee.length)
-  )
+  const groupedIssues = computed((): IssueGroup[] => {
+    const restoreParents = !overdueOnly.value && !showingReady.value && !filters.value.assignee.length
+    const groups = groupIssuesPure(paginatedIssues.value, issues.value, restoreParents)
+    if (overdueOnly.value) {
+      for (const group of groups) {
+        if (group.inProgressChild && !overdue.value.ids.has(group.inProgressChild.id)) group.inProgressChild = undefined
+      }
+    }
+    return groups
+  })
 
   const totalPages = computed(() =>
     Math.ceil(filteredIssues.value.length / pageSize.value)
@@ -676,6 +693,11 @@ export function useIssues() {
 
       if (data.id !== id) return null
       const listed = issues.value.find(issue => issue.id === id)
+      if (listed) {
+        if (listAtStart !== appliedList) data.status = listed.status
+        if (listAtStart !== appliedList || data.dueAt == null) data.dueAt = listed.dueAt
+        if (listAtStart !== appliedList || data.deferUntil == null) data.deferUntil = listed.deferUntil
+      }
       if (listed?.gates && !listed.gatesStale && listAtStart !== appliedList) {
         data.gates = listed.gates
         data.blockedBy = listed.blockedBy
@@ -1056,6 +1078,9 @@ export function useIssues() {
     issues,
     listIncomplete,
     dashboard,
+    now,
+    overdue,
+    overdueOnly,
     readyOnly,
     showingReady,
     filteredIssues,

@@ -4,6 +4,7 @@ import { useStatuses } from '~/composables/useStatuses'
 import { nextTick } from 'vue'
 import { ImageIcon } from 'lucide-vue-next'
 import { logFrontend } from '~/utils/bd-api'
+import { losesClaim } from '~/utils/issue-dates'
 import { changedIssueFields, issueFormValues } from '~/utils/issue-form'
 import type { Issue, IssuePriority, UpdateIssuePayload } from '~/types/issue'
 import { Button } from '~/components/ui/button'
@@ -108,12 +109,22 @@ const parentSelectValue = computed({
   }
 })
 
-const handleSubmit = () => {
+const confirmDeferral = ref(false)
+watch([() => props.issue?.id, () => props.issue?.status, () => props.issue?.assignee, () => form.status], () => {
+  confirmDeferral.value = false
+})
+
+const handleSubmit = (confirmed = false) => {
   if (props.isNew) {
     emit('save', { ...form, parent: form.parent.trim(), estimateMinutes: form.estimateMinutes || undefined })
     return
   }
   const changes = changedIssueFields(original, form)
+  if (!confirmed && losesClaim(props.issue?.status, changes.status)) {
+    confirmDeferral.value = true
+    return
+  }
+  confirmDeferral.value = false
   if (Object.keys(changes).length) emit('save', changes)
   else emit('cancel')
 }
@@ -148,7 +159,7 @@ const attachFile = async () => {
 </script>
 
 <template>
-  <form class="h-full flex flex-col" @submit.prevent="handleSubmit">
+  <form class="h-full flex flex-col" @submit.prevent="handleSubmit()">
     <!-- Header fixe: Type, Status, Priority + Title -->
     <div class="space-y-3 pb-3 border-b border-border">
       <div class="flex items-center gap-4">
@@ -367,7 +378,12 @@ const attachFile = async () => {
     </p>
 
     <!-- Footer fixe: boutons -->
-    <div class="flex justify-end gap-2 pt-3 border-t border-border">
+    <div v-if="confirmDeferral" role="alert" class="space-y-2 border-t pt-3 text-xs">
+      <p>{{ t('dates.claim') }}</p>
+      <Button type="button" size="sm" variant="outline" @click="confirmDeferral = false">{{ t('common.cancel') }}</Button>
+      <Button type="button" size="sm" :disabled="isSaving" @click="handleSubmit(true)">{{ t('common.confirm') }}</Button>
+    </div>
+    <div v-else class="flex justify-end gap-2 pt-3 border-t border-border">
       <Button type="button" variant="outline" size="sm" class="h-7 text-xs" :disabled="isSaving" @click="$emit('cancel')">
         {{ t('details.form.cancel') }}
       </Button>

@@ -5,6 +5,8 @@ import { REVIEW_CHAIN_STATUSES, computeInProgressKpiStatuses, computeFrozenKpiSt
 import { logFrontend } from '~/utils/bd-api'
 import { useProjectProfile } from '~/composables/useProjectProfile'
 import { setLocalWriteNotifier, isProjectSwitching, beginProjectSwitch, endProjectSwitch } from '~/composables/useIssues'
+import { useIssueDates, watchDeferredWake } from '~/composables/useIssueDates'
+import { claimTime } from '~/utils/owners'
 import { useGates } from '~/composables/useGates'
 import { useIssueHistory } from '~/composables/useIssueHistory'
 import IssueHistory from '~/components/details/IssueHistory.vue'
@@ -73,6 +75,9 @@ const {
   issues,
   listIncomplete,
   dashboard,
+  now,
+  overdue,
+  overdueOnly,
   readyOnly,
   showingReady,
   filteredIssues,
@@ -110,7 +115,10 @@ const { filters, listFilters, workflowStatuses, allStatuses, isOnlyActive, toggl
 const { stats, readyIssues, error: readyError, inProgressIssues, blockedIssues, fetchStats, updateFromPollData, clearStats } = dashboard
 const { slot, holder, visibleIssues, refreshSlot } = dashboard
 const gateControls = useGates(beadsPath, selectedIssue, issues, fetchPollData, updateFromPollData, fetchIssue)
-const claimNow = provideOwnerDisplay(issues, readyIssues, selectedIssue, holder)
+const dateControls = useIssueDates(beadsPath, selectedIssue, fetchPollData, updateFromPollData)
+const claimNow = provideOwnerDisplay(issues, readyIssues, selectedIssue, holder, now)
+const wakePending = computed(() => issues.value.some(row => row.status === 'deferred'
+  && (claimTime(row.deferUntil) ?? Infinity) <= now.value))
 const owners = computed(() => groupOwners(visibleIssues.value ?? [], claimNow.value))
 const { check: checkForUpdates, startPeriodicCheck, stopPeriodicCheck } = useUpdateChecker()
 const { showDebugPanel, showSettingsDialog } = useAppMenu()
@@ -249,7 +257,7 @@ const pollForChanges = async () => {
     // Layer 4: Check filesystem mtime first — skip if fast check already detected change
     let retryReadyOnly = false
     // Retry a failed Ready query on the scheduled poll, not on every filesystem check.
-    if (!skipMtimeCheck) {
+    if (!skipMtimeCheck && !wakePending.value) {
       const generation = pathChangeGeneration
       const changed = await checkPollChanged(path)
       if (generation !== pathChangeGeneration) return
@@ -263,7 +271,7 @@ const pollForChanges = async () => {
     skipMtimeCheck = false
 
     // Layer 5: Changes detected — use batched command (1 IPC instead of 3)
-    const readyData = await fetchPollData()
+    const readyData = await fetchPollData(wakePending.value ? { fresh: true } : undefined)
 
     // Update dashboard from pre-fetched data (no extra API call)
     if (readyData) {
@@ -284,6 +292,9 @@ const pollForChanges = async () => {
 
 // Layer 2: Backpressure gate — merges watcher + timer triggers, enforces min interval
 const { requestPoll, requestImmediatePoll, cancel: cancelScheduledPoll, stop: stopScheduler, resume: resumeScheduler, stats: pollStats } = usePollScheduler(pollForChanges)
+
+// Crossing a return time requests verification; only bd can change the status.
+watchDeferredWake(beadsPath, wakePending, computed(() => isSyncing.value || isLoading.value || isUpdating.value), requestImmediatePoll)
 
 const { active: changeDetectionActive, startListening, stopListening, notifySelfWrite } = useChangeDetection({
   onChanged: async () => {
@@ -897,6 +908,15 @@ const navigationBackTarget = computed(() => {
 
 const searchValue = ref(filters.value.search || '')
 
+watch([beadsPath, filters], () => { overdueOnly.value = false }, { deep: true, flush: 'sync' })
+function showOverdue() {
+  searchValue.value = ''
+  clearFilters()
+  readyOnly.value = false
+  overdueOnly.value = true
+  mobilePanel.value = 'issues'
+}
+
 function showOwner(name: string) {
   searchValue.value = ''
   selectAssignee(name)
@@ -905,6 +925,7 @@ function showOwner(name: string) {
 
 // Search the full bd list locally, including comments.
 watchDebounced(searchValue, async (value) => {
+  if (overdueOnly.value && !value) return
   setSearch(value)
   await fetchIssues({ ignoreFilters: !!value.trim() })
 }, { debounce: 180 })
@@ -974,7 +995,7 @@ watch([beadsPath, () => filters.value.status, readyError], () => {
 }, { deep: true, flush: 'sync' })
 
 const activeKpiFilter = computed<KpiFilter | null>(() =>
-  showingReady.value ? 'ready' : resolveKpiFilter({
+  overdueOnly.value ? null : showingReady.value ? 'ready' : resolveKpiFilter({
     selected: filters.value.status,
     workflowStatuses: workflowStatuses.value,
     allStatuses: allStatuses.value,
@@ -983,6 +1004,7 @@ const activeKpiFilter = computed<KpiFilter | null>(() =>
 )
 
 const handleKpiClick = (kpi: KpiFilter) => {
+  overdueOnly.value = false
   if (kpi === 'workflow') {
     setStatusFilter([...workflowStatuses.value])
   } else if (kpi === 'total') {
@@ -1009,7 +1031,7 @@ watch(
   () => {
     // Пропускаем fetchIssues во время смены проекта — фильтры перезагружаются из
     // useProjectStorage и триггерят этот watch, но данные уже загружены через fetchPollData.
-    if (isProjectSwitching.value) return
+    if (isProjectSwitching.value || overdueOnly.value) return
     // Don't refetch if search is active (search ignores filters)
     if (!filters.value.search?.trim()) {
       // skipNotifications: filters are per-project (persisted) and re-materialize on project switch,
@@ -1116,6 +1138,10 @@ watch(
           <div v-if="stats" class="flex-1 overflow-y-auto px-4 pb-4 space-y-4">
             <DashboardContent
               :owners="owners"
+              :overdue-count="overdue.ids.size"
+              :overdue-only="overdueOnly"
+              :overdue-partial="overdue.partial || listIncomplete || !!pollPathWarning"
+              @overdue="showOverdue"
               :slot="slot"
               :partial="listIncomplete || !!pollPathWarning"
               :assignees="filters.assignee"
@@ -1290,6 +1316,7 @@ watch(
             <div class="p-4">
               <div v-if="selectedIssue">
                 <IssuePreview
+                  :date-controls="dateControls"
                   :gate-controls="gateControls"
                   :holder="holder"
                   :issue="selectedIssue"
@@ -1368,6 +1395,10 @@ watch(
 
           <DashboardContent
             :owners="owners"
+            :overdue-count="overdue.ids.size"
+            :overdue-only="overdueOnly"
+            :overdue-partial="overdue.partial || listIncomplete || !!pollPathWarning"
+            @overdue="showOverdue"
             :slot="slot"
             :partial="listIncomplete || !!pollPathWarning"
             :assignees="filters.assignee"
@@ -1480,6 +1511,7 @@ watch(
           <div class="p-4">
             <div v-if="selectedIssue">
               <IssuePreview
+                :date-controls="dateControls"
                 :gate-controls="gateControls"
                 :holder="holder"
                 :issue="selectedIssue"

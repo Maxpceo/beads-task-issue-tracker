@@ -6,11 +6,13 @@ import { claimTime, ownerLabels } from '~/utils/owners'
 const displayKey: InjectionKey<{ now: Ref<number>; label: (name: string) => string }> = Symbol('ownerDisplay')
 
 /** One deadline timer per page, including Ready rows and a separately loaded card. */
-export function provideOwnerDisplay(issues: Ref<Issue[]>, ready: Ref<Issue[]>, selected: Ref<Issue | null>, holder: Ref<string | undefined>) {
-  const now = ref(Date.now())
+export function provideOwnerDisplay(issues: Ref<Issue[]>, ready: Ref<Issue[]>, selected: Ref<Issue | null>, holder: Ref<string | undefined>, now = ref(Date.now())) {
   const rows = computed(() => [...issues.value, ...ready.value, ...(selected.value ? [selected.value] : [])])
   const labels = computed(() => ownerLabels([...rows.value.map(row => row.assignee || ''), holder.value || '']))
-  const deadlines = computed(() => rows.value.map(row => claimTime(row.leaseExpiresAt)))
+  const deadlines = computed(() => rows.value.flatMap(row => {
+    const due = claimTime(row.dueAt)
+    return [claimTime(row.leaseExpiresAt), due === null ? null : due + 1, claimTime(row.deferUntil)]
+  }))
   const refresh = () => { now.value = Date.now() }
   watch([deadlines, now], ([times], _, cleanup) => {
     const current = Date.now()

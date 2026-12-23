@@ -10,7 +10,11 @@ import { useStatuses } from '~/composables/useStatuses'
 type ReadyData = Pick<PollData, 'readyIssues' | 'readyError'>
 
 // A dialog's direct refresh and the page's background poll update the same snapshot.
+let readyRequest = 0
 const snapshot = ref<(ReadyData & { path: string }) | null>(null)
+
+/** Identity changes only on a published Ready result, not a list-only read. */
+export const readySnapshot = () => snapshot.value
 
 /** Use the live list: actions in issue dialogs can replace the entire array between polls. */
 export function useDashboard(issues: Ref<Issue[]>) {
@@ -23,6 +27,7 @@ export function useDashboard(issues: Ref<Issue[]>) {
   const holder = computed(() => slot.value.state === 'held' ? slot.value.holder : undefined)
   let slotRequest = 0
   watch(beadsPath, () => {
+    readyRequest++
     slotRequest++
     slot.value = { state: 'loading' }
   }, { flush: 'sync' })
@@ -63,22 +68,24 @@ export function useDashboard(issues: Ref<Issue[]>) {
   const blockedIssues = computed(() => (visibleIssues.value ?? []).filter(isIssueBlocked))
 
   const updateFromPollData = ({ readyIssues, readyError }: ReadyData) => {
+    readyRequest++
     snapshot.value = { path: beadsPath.value, readyIssues, readyError }
   }
 
   const fetchStats = async () => {
     isLoading.value = true
+    const request = ++readyRequest
     const pathAtStart = beadsPath.value
     try {
       const readyIssues = await bdReady(pathAtStart && pathAtStart !== '.' ? pathAtStart : undefined)
-      if (beadsPath.value !== pathAtStart) {
+      if (request !== readyRequest || beadsPath.value !== pathAtStart) {
         logFrontend('debug', `[fetchStats] bail: path ${pathAtStart}→${beadsPath.value}`).catch(() => {})
         return
       }
       updateFromPollData({ readyIssues })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
-      if (beadsPath.value !== pathAtStart) {
+      if (request !== readyRequest || beadsPath.value !== pathAtStart) {
         logFrontend('warn', `[fetchStats] suppressed stale-path error: ${msg} (was=${pathAtStart})`).catch(() => {})
         return
       }
@@ -89,6 +96,7 @@ export function useDashboard(issues: Ref<Issue[]>) {
   }
 
   const clearStats = () => {
+    readyRequest++
     snapshot.value = null
   }
 

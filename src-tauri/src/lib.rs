@@ -404,6 +404,8 @@ pub struct BdRawIssue {
     pub assignee: Option<String>,
     pub heartbeat_at: Option<String>,
     pub lease_expires_at: Option<String>,
+    pub due_at: Option<String>,
+    pub defer_until: Option<String>,
     #[serde(default)]
     pub list_incomplete: bool,
     pub labels: Option<Vec<String>>,
@@ -458,6 +460,10 @@ pub struct Issue {
     pub assignee: Option<String>,
     #[serde(rename = "heartbeatAt")]
     pub heartbeat_at: Option<String>,
+    #[serde(rename = "dueAt")]
+    pub due_at: Option<String>,
+    #[serde(rename = "deferUntil")]
+    pub defer_until: Option<String>,
     #[serde(rename = "leaseExpiresAt")]
     pub lease_expires_at: Option<String>,
     #[serde(rename = "listIncomplete")]
@@ -830,6 +836,8 @@ fn transform_issue(raw: BdRawIssue) -> Issue {
         assignee: raw.assignee,
         heartbeat_at: raw.heartbeat_at,
         lease_expires_at: raw.lease_expires_at,
+        due_at: raw.due_at,
+        defer_until: raw.defer_until,
         list_incomplete: raw.list_incomplete,
         labels: raw.labels.unwrap_or_default(),
         created_at: raw.created_at,
@@ -2015,8 +2023,8 @@ pub struct PollData {
 struct PollCacheFile {
     open_issues: Vec<BdRawIssue>,
     closed_issues: Vec<BdRawIssue>,
-    // Ignore older snapshots with inferred readiness or missing gate fields.
-    #[serde(rename = "gate_aware_ready_issues")]
+    // Ignore older snapshots without date fields.
+    #[serde(rename = "date_aware_ready_issues")]
     ready_issues: Vec<BdRawIssue>,
 }
 
@@ -2142,6 +2150,53 @@ fn read_ready(cwd: Option<&str>) -> Result<Vec<BdRawIssue>, String> {
     serde_json::from_str(&output).map_err(|e| format!("bd ready: {e}"))
 }
 
+/// Ready can wake even a blocked issue, so its result alone cannot identify returns.
+fn has_elapsed_deferral(rows: &[BdRawIssue], now: chrono::DateTime<chrono::Utc>) -> bool {
+    rows.iter().any(|row| row.status == "deferred" && row.defer_until.as_deref()
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .is_some_and(|at| at <= now))
+}
+
+fn read_poll_list(
+    cwd_ref: Option<&str>, spawn_ms: &mut u128, parse_ms: &mut u128,
+) -> Result<(Vec<BdRawIssue>, Vec<BdRawIssue>, bool), String> {
+    let mut includes_infra = false;
+    let (raw_open, raw_closed) = if supports_list_all_flag() {
+        let t_spawn = std::time::Instant::now();
+        let args = all_issue_args();
+        includes_infra = args.iter().any(|arg| arg == "--include-infra");
+        let all_output = execute_bd("list", &args, cwd_ref)?;
+        *spawn_ms += t_spawn.elapsed().as_millis();
+
+        let t_parse = std::time::Instant::now();
+        let mut raw_all = parse_issues_tolerant(&all_output, "bd_poll_data_all")?;
+        if includes_infra { link_gates(&mut raw_all); }
+        // Partition: "closed" AND "tombstone" go to closed bucket; everything else is open.
+        let (open, closed): (Vec<_>, Vec<_>) = raw_all.into_iter()
+            .partition(|issue: &BdRawIssue| {
+                issue.status != "closed" && issue.status != "tombstone"
+            });
+        *parse_ms += t_parse.elapsed().as_millis();
+
+        (open, closed)
+    } else {
+        // --- Fallback path (old bd / no --all flag) ---
+        // Two spawns for list (open + closed), one for ready.
+        let t_spawn = std::time::Instant::now();
+        let open_output   = execute_bd("list", &["--limit=0".to_string()], cwd_ref)?;
+        let closed_output = execute_bd("list", &["--status=closed".to_string(), "--limit=0".to_string()], cwd_ref)?;
+        *spawn_ms += t_spawn.elapsed().as_millis();
+
+        let t_parse = std::time::Instant::now();
+        let open  = parse_issues_tolerant(&open_output,   "bd_poll_data_open")?;
+        let closed = parse_issues_tolerant(&closed_output, "bd_poll_data_closed")?;
+        *parse_ms += t_parse.elapsed().as_millis();
+
+        (open, closed)
+    };
+    Ok((raw_open, raw_closed, includes_infra))
+}
+
 /// Batched poll: sync once, then run list and ready sequentially.
 ///
 /// POLL_MEMO: if the database hasn't changed since the last poll AND the entry hasn't
@@ -2230,49 +2285,25 @@ async fn poll_data(cwd: Option<String>, fresh: bool) -> Result<PollData, String>
     let mut spawn_ms: u128 = 0;
     let mut parse_ms: u128 = 0;
 
-    let mut includes_infra = false;
-    let (raw_open, raw_closed) = if supports_list_all_flag() {
-        let t_spawn = std::time::Instant::now();
-        let args = all_issue_args();
-        includes_infra = args.iter().any(|arg| arg == "--include-infra");
-        let all_output = execute_bd("list", &args, cwd_ref)?;
-        spawn_ms += t_spawn.elapsed().as_millis();
-
-        let t_parse = std::time::Instant::now();
-        let mut raw_all = parse_issues_tolerant(&all_output, "bd_poll_data_all")?;
-        if includes_infra { link_gates(&mut raw_all); }
-        // Partition: "closed" AND "tombstone" go to closed bucket; everything else is open.
-        let (open, closed): (Vec<_>, Vec<_>) = raw_all.into_iter()
-            .partition(|issue: &BdRawIssue| {
-                issue.status != "closed" && issue.status != "tombstone"
-            });
-        parse_ms += t_parse.elapsed().as_millis();
-
-        (open, closed)
-    } else {
-        // --- Fallback path (old bd / no --all flag) ---
-        // Two spawns for list (open + closed), one for ready.
-        let t_spawn = std::time::Instant::now();
-        let open_output   = execute_bd("list", &["--limit=0".to_string()], cwd_ref)?;
-        let closed_output = execute_bd("list", &["--status=closed".to_string(), "--limit=0".to_string()], cwd_ref)?;
-        spawn_ms += t_spawn.elapsed().as_millis();
-
-        let t_parse = std::time::Instant::now();
-        let open  = parse_issues_tolerant(&open_output,   "bd_poll_data_open")?;
-        let closed = parse_issues_tolerant(&closed_output, "bd_poll_data_closed")?;
-        parse_ms += t_parse.elapsed().as_millis();
-
-        (open, closed)
+    let list = |spawn_ms: &mut u128, parse_ms: &mut u128| {
+        let rows = read_poll_list(cwd_ref, spawn_ms, parse_ms)?;
+        // A cold list can rewrite the Embedded manifest. Acknowledge the entry
+        // revision before waiting for Ready, not a concurrent external change.
+        if let Some(revision) = &revision {
+            LAST_POLL_REVISION.lock().unwrap().insert(working_dir.clone(), revision.clone());
+        }
+        Ok::<_, String>(rows)
     };
-
-    // A successful list read can rewrite the embedded manifest even if Ready fails.
-    // Acknowledge only the entry revision, so our reads do not trigger a watcher loop.
-    if let Some(revision) = &revision {
-        LAST_POLL_REVISION.lock().unwrap().insert(working_dir.clone(), revision.clone());
-    }
-
+    // Forced refreshes include scheduled wakes: read the list only after Ready.
+    let initial = if fresh { None } else { Some(list(&mut spawn_ms, &mut parse_ms)?) };
     let t_ready = std::time::Instant::now();
-    let raw_ready = match read_ready(cwd_ref) {
+    let ready_result = read_ready(cwd_ref);
+    spawn_ms += t_ready.elapsed().as_millis();
+    let (raw_open, raw_closed, includes_infra) = match initial {
+        Some(rows) if ready_result.is_err() || !has_elapsed_deferral(&rows.0, chrono::Utc::now()) => rows,
+        _ => list(&mut spawn_ms, &mut parse_ms)?,
+    };
+    let raw_ready = match ready_result {
         Ok(ready) => ready,
         // Keep the list available but never cache a failed readiness query as an empty result.
         Err(error) => return Ok(PollData {
@@ -2283,7 +2314,6 @@ async fn poll_data(cwd: Option<String>, fresh: bool) -> Result<PollData, String>
             ready_error: Some(error),
         }),
     };
-    spawn_ms += t_ready.elapsed().as_millis();
 
     log_info!("[bd_poll_data] Batched poll done: {} open, {} closed, {} ready",
         raw_open.len(), raw_closed.len(), raw_ready.len());
@@ -2837,6 +2867,70 @@ async fn bd_show(id: String, options: CwdOptions) -> Result<Option<Issue>, Strin
     })?;
     log_info!("[bd_show] Issue {} found: {}", id, issue.is_some());
     Ok(issue)
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum DateAction {
+    Due { at: String },
+    ClearDue,
+    Defer { at: String },
+    Indefinite,
+    Undefer,
+}
+
+impl DateAction {
+    fn command(&self, id: &str) -> Result<(&'static str, Vec<String>), String> {
+        let mut args = vec![id.to_string()];
+        let command = match self {
+            Self::Due { at } | Self::Defer { at } => {
+                let time = chrono::DateTime::parse_from_rfc3339(at).map_err(|e| e.to_string())?;
+                if matches!(self, Self::Defer { .. }) {
+                    if time <= chrono::Utc::now() { return Err("DEFER_PAST".into()); }
+                    args.push(format!("--until={at}"));
+                    "defer"
+                } else {
+                    args.push(format!("--due={at}"));
+                    "update"
+                }
+            }
+            Self::ClearDue => {
+                args.push("--due=".into());
+                "update"
+            }
+            Self::Indefinite => {
+                args.extend(["--status=deferred".into(), "--defer=".into()]);
+                "update"
+            }
+            Self::Undefer => "undefer",
+        };
+        Ok((command, args))
+    }
+}
+
+/// Bind warnings to the status, assignment and dates the user actually saw.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DateSnapshot {
+    status: String,
+    assignee: Option<String>,
+    due_at: Option<String>,
+    defer_until: Option<String>,
+}
+
+#[tauri::command]
+async fn bd_issue_date(
+    state: tauri::State<'_, Mutex<WatcherState>>,
+    cwd: String, id: String, action: DateAction, expected: DateSnapshot,
+) -> Result<Issue, String> {
+    let (scope, current) = gates::verify(&state, &cwd, &id)?;
+    if current.status != expected.status || current.assignee != expected.assignee
+        || current.due_at != expected.due_at || current.defer_until != expected.defer_until {
+        return Err("DATE_TARGET_CHANGED".into());
+    }
+    let (command, args) = action.command(&id)?;
+    let output = bd_stdout(gates::run(&state, &scope, &cwd, command, &args)?)?;
+    parse_shown_issue(&output)?.filter(|row| row.id == id).ok_or_else(|| "DATE_UNCONFIRMED".into())
 }
 
 #[tauri::command]
@@ -4991,6 +5085,7 @@ pub fn run() {
             bd_reset_mtime,
             bd_poll_data,
             bd_poll_data_cached,
+            bd_issue_date,
             bd_merge_slot,
             gates::bd_gate_create,
             gates::bd_gate_check,
@@ -5919,6 +6014,47 @@ exit 1
         assert_eq!(issue["leaseExpiresAt"], "2026-01-02T03:09:05Z");
     }
 
+    #[test]
+    fn only_elapsed_scheduled_deferrals_need_a_second_list_after_ready() {
+        let now = "2026-01-01T10:00:00Z".parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+        let mut row = make_raw_issue("a-1", "deferred", "task", 1, None);
+        let needs_refresh = |row: &BdRawIssue| has_elapsed_deferral(std::slice::from_ref(row), now);
+        assert!(!needs_refresh(&row));
+        row.defer_until = Some("2026-01-01T15:00:01+05:00".into());
+        assert!(!needs_refresh(&row));
+        row.defer_until = Some("2026-01-01T15:00:00+05:00".into());
+        assert!(needs_refresh(&row));
+        row.status = "open".into();
+        assert!(!needs_refresh(&row));
+    }
+
+    #[test]
+    fn date_commands_are_independent_and_reject_past_deferral() {
+        let args = |action: DateAction| action.command("a-1").unwrap();
+        assert_eq!(args(DateAction::ClearDue).1, ["a-1", "--due="]);
+        assert_eq!(args(DateAction::Indefinite).1, ["a-1", "--status=deferred", "--defer="]);
+        assert_eq!(args(DateAction::Undefer).0, "undefer");
+        let at = "2020-01-01T04:05:00+05:00".to_string();
+        assert_eq!(args(DateAction::Due { at: at.clone() }).1[1], format!("--due={at}"));
+        assert!(DateAction::Defer { at }.command("a-1").is_err());
+        assert!(DateAction::Due { at: "tomorrow".into() }.command("a-1").is_err());
+    }
+
+    #[test]
+    fn dates_survive_list_and_show_but_pre_date_cache_is_ignored() {
+        let mut row = make_raw_issue("a-1", "deferred", "task", 1, None);
+        row.due_at = Some("2026-01-02T00:00:00Z".into());
+        row.defer_until = Some("2026-01-01T00:00:00Z".into());
+        let output = serde_json::to_string(&[row.clone()]).unwrap();
+        let shown = parse_shown_issue(&output).unwrap().unwrap();
+        let listed = transform_issue(parse_issues_tolerant(&output, "test").unwrap().remove(0));
+        for issue in [shown, listed] {
+            assert_eq!(issue.due_at, row.due_at);
+            assert_eq!(issue.defer_until, row.defer_until);
+        }
+        assert!(serde_json::from_str::<PollCacheFile>(r#"{"open_issues":[],"closed_issues":[],"gate_aware_ready_issues":[]}"#).is_err());
+    }
+
     fn make_raw_issue(id: &str, status: &str, issue_type: &str, priority: i32, assignee: Option<&str>) -> BdRawIssue {
         BdRawIssue {
             gates: None, await_type: None, await_id: None, timeout: None,
@@ -5932,6 +6068,8 @@ exit 1
             assignee: assignee.map(|s| s.to_string()),
             heartbeat_at: None,
             lease_expires_at: None,
+            due_at: None,
+            defer_until: None,
             list_incomplete: false,
             labels: None,
             created_at: "2024-01-01T00:00:00Z".to_string(),
@@ -6051,6 +6189,8 @@ exit 1
             assignee: None,
             heartbeat_at: None,
             lease_expires_at: None,
+            due_at: None,
+            defer_until: None,
             list_incomplete: false,
             labels: None,
             created_at: "2024-01-01T00:00:00Z".to_string(),
