@@ -1,6 +1,6 @@
 ## Requirements
 
-> **Recommended: bd 1.x.** The app detects your installed bd version at runtime. It supports the self-managing Dolt server introduced in bd 0.57 and the review statuses introduced in bd 1.0.
+> **Requires `bd` (Beads CLI).** Tracker no longer supports `br`. For existing projects, use a `bd` version compatible with your database. Upgrading from `bd` 1.3.x to 1.4.x requires a one-way database migration. Make a full external backup with your current CLI before migrating.
 
 ## Installation
 

@@ -2,13 +2,21 @@
 
 ## [Unreleased]
 
+### Highlights
+
+- **Breaking change: Tracker now requires `bd`.** If you used `br`, your project stays closed until you choose **Use bd**. Switching tools does not authorize a data migration.
+- **See who is working on what.** Filter by assignee, check when a claim expires, and review changes and comments in issue history.
+- **Manage deadlines and blockers.** Find overdue tasks, defer work, and review Gate waits before approving or closing them.
+- **Find issues by metadata** with exact-value filters and a preview of matching fields.
+- **Save edits more safely.** Tracker sends only changed fields and keeps your draft open if `bd` rejects an edit or cannot confirm it.
+
 ### Added
 
 - Filter issues locally by metadata keys and exact values, preview matches, and see matching fields in the table.
 - Set deadlines, defer tasks with or without a return time, and open the dashboard’s live overdue list.
 - Open issue history on demand to compare changes by author, read comments, and see repeated assignments across versions without losing card drafts.
 - See Gate waits alongside ordinary blockers, create all five Gate types, preview and confirm project checks, and approve or manually close individual waits with explicit confirmation.
-- Filter by full assignee from the dashboard or Merge Slot holder. The table shows each task’s claim expiry, and details show its heartbeat, expiry and copyable assignee.
+- Filter by assignee from the dashboard, see when each claim expires in the table, and copy the assignee or check the last heartbeat in issue details.
 
 ### Changed
 
@@ -22,7 +30,7 @@
 - Collapsed epics now preview only active tasks matching the selected assignee while still counting all children toward progress.
 - Server-mode Dolt projects with a named database open without a local `.dolt` directory. Failed Ready queries no longer trigger repeated polls from the app’s own reads.
 - Refreshes now update comment counts and linked issue details. Removing a dependency clears it from both issues.
-- `br search` no longer changes project totals. Ready hides inactive status filters without changing saved preferences.
+- Ready hides inactive status filters without changing saved preferences.
 - Embedded Dolt projects now pick up external changes even with a missing or stale JSONL export, including through `.beads/redirect`. Skipped syncs no longer appear successful.
 - Ready now uses the full `bd ready` result on bd 1.3.4+ for the dashboard count, sidebar and filtered table, and reports query failures instead of showing zero.
 - The editor, filters and dashboard now use the active project’s statuses, including when bd omits the custom status list. Status counts and sidebar lists respect project exclusions.
