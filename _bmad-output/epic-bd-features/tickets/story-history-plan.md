@@ -3,7 +3,7 @@ title: 'История изменений и повторные назначен
 type: feature
 ticket: 3
 created: '2026-12-23'
-status: built
+status: done
 baseline_revision: '4cd2c0b5eb070be1141920fa088310560764f34e'
 route: full
 route_source: auto

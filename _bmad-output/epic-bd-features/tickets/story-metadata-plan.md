@@ -3,7 +3,7 @@ title: 'Отбор задач по metadata и контроль P5'
 type: feature
 ticket: 5
 created: '2026-12-23'
-status: built
+status: done
 baseline_revision: '8e24aa38ab1bc46804c62c8e95bef1e3ba7c6abe'
 route: full
 route_source: auto

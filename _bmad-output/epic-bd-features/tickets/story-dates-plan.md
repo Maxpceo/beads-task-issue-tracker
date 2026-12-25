@@ -3,7 +3,7 @@ title: 'Сроки, откладывание и просроченные зад�
 type: feature
 ticket: 4
 created: '2026-12-23'
-status: built
+status: done
 baseline_revision: '4811ed6598e7a51588f2023e0fb3ccc11bc88a0a'
 route: full
 route_source: auto

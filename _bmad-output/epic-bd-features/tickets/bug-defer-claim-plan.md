@@ -3,7 +3,7 @@ title: 'Защита откладывания через обычную форм
 type: bugfix
 ticket: 9
 created: '2026-12-25'
-status: built
+status: done
 baseline_revision: '48857b736d55a754fb8d7b20df3ebebd1a8fc531'
 route: oneshot
 route_source: pinned

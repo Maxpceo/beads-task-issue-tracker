@@ -3,7 +3,7 @@ title: 'Ожидания Gate без скрытого закрытия'
 type: feature
 ticket: 2
 created: '2026-12-21'
-status: built
+status: done
 baseline_revision: '0ec088ebde1291377593a662ac4764a48f8d9916'
 route: full
 route_source: auto

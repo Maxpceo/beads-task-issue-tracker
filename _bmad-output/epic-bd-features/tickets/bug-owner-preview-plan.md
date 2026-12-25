@@ -3,7 +3,7 @@ title: 'Превью свёрнутого эпика при выборе исп�
 type: bugfix
 ticket: 6
 created: '2026-12-25'
-status: built
+status: done
 baseline_revision: 'aa8859448ff6f1a2e68fd21682f3177bf4224dc8'
 route: oneshot
 route_source: pinned

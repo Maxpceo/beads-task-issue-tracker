@@ -3,7 +3,7 @@ title: 'Актуальность Ready после изменения Gate'
 type: bugfix
 ticket: 7
 created: '2026-12-25'
-status: built
+status: done
 baseline_revision: '5a65f5e0e88b16f263b2a93fc1c464ebe9099915'
 route: oneshot
 route_source: pinned

@@ -1,5 +1,6 @@
 ---
 type: epic
+status: done
 title: "Новые возможности bd в Tracker"
 sources: ["_bmad-output/research-bd-integration/ROADMAP.md","_bmad-output/research-bd-integration/audit.md","_bmad-output/research-bd-integration/matrix.md"]
 companions: ["_bmad-output/epic-bd-features/architecture.md","_bmad-output/epic-bd-features/test-plan.md","_bmad-output/epic-bd-features/mockups/README.md"]
@@ -117,3 +118,4 @@ risk: high
 
 - Source conflict: F1–F4 [ретроспективы](epic-bd-features-retrospective.md) — реализация расходится с REQ-06, REQ-18, REQ-09/10, REQ-30 и INV-3.
 - Decision: 2026-12-25 Максим поручил создать и выполнить четыре исправления F1–F4 по критериям A1–A4, не менять исходные требования. После истории 5 — задачи 6 → 7 → 8 → 9: общий список, опрос после записи, отображение Gate и защита записи. Одна очередь для пересекающихся изменений состояния и проверок. Только короткие проверки, без повторения длинных серий. Этап vegk не начат.
+- Decision: 2026-12-25 Максим подтвердил закрытие после проверки A1–A4. [Итог ретроспективы](epic-bd-features-retrospective.md#acceptance-verdict): принято с открытыми замечаниями F5–F7 и ограничениями P5. Объём vegk согласуется отдельно.

@@ -3,7 +3,7 @@ title: 'Недостоверность сохранённых Gate'
 type: bugfix
 ticket: 8
 created: '2026-12-25'
-status: built
+status: done
 baseline_revision: 'a24da826ba57585c765ac66b4171934603af48dd'
 route: oneshot
 route_source: pinned
