@@ -1,5 +1,6 @@
 import { reactive, watch, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { readySnapshot } from '~/composables/useDashboard'
 import type { PollOptions } from '~/composables/useIssues'
 import type { Gate, Issue } from '~/types/issue'
 import { bdGateCheck, bdGateCreate, bdGateResolve, type GateCheck, type GateInput, type PollData } from '~/utils/bd-api'
@@ -75,10 +76,14 @@ export function useGates(path: Ref<string>, selected: Ref<Issue | null>, issues:
         if (current()) state.error = failure
       }
       if (action === 'preview' || project !== generation) return
+      const afterWrite = action !== 'refresh'
+      const previousReady = readySnapshot()
       let superseded = false
-      const data = await poll({ fresh: true, afterWrite: action !== 'refresh', onSuperseded: () => { superseded = true } })
+      const data = await poll({ fresh: true, afterWrite, onSuperseded: () => { superseded = true } })
       if (generation !== project) return
-      if (!superseded) updateReady(data ?? { readyIssues: null, readyError: t('gates.unknown') })
+      if (!superseded || (afterWrite && previousReady === readySnapshot())) {
+        updateReady(data ?? { readyIssues: null, readyError: t('gates.unknown') })
+      }
       if (!current()) return
       const detail = await show(id, { preserveSelection: true })
       if (!current()) return

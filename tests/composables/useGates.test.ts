@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
+import { useDashboard } from '~/composables/useDashboard'
 import { useGates } from '~/composables/useGates'
 import type { PollOptions } from '~/composables/useIssues'
 import type { Issue } from '~/types/issue'
@@ -8,6 +9,11 @@ import { makeDeferred } from '../helpers/deferred'
 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string, args?: object) => `${key} ${JSON.stringify(args)}` }) }))
 vi.mock('~/utils/bd-api', () => ({ bdGateCheck: vi.fn(), bdGateCreate: vi.fn(), bdGateResolve: vi.fn() }))
+vi.mock('~/composables/useBeadsPath', () => ({ useBeadsPath: () => ({ beadsPath: ref('/project') }) }))
+vi.mock('~/composables/useStatuses', () => ({ useStatuses: () => ({ statuses: ref([]) }) }))
+vi.mock('~/composables/useExclusionFilters', () => ({ useExclusionFilters: () => ({
+  exclusions: ref({ status: [], priority: [], type: [], labels: [], assignee: [] }),
+}) }))
 const check: GateCheck = {
   scope: { generation: 1, directory: '/project/.beads', id: 't' },
   summary: { checked: 3, resolved: 1, errors: 1, escalated: 0, dry_run: true },
@@ -22,8 +28,9 @@ function setup() {
   const issues = ref([issue, other])
   const poll = vi.fn<(options: PollOptions) => Promise<PollData | null>>().mockResolvedValue({ openIssues: [issue], closedIssues: [{ ...other, status: 'closed' }], readyIssues: [] })
   const show = vi.fn().mockResolvedValue(issue)
-  const ready = vi.fn()
-  return { ...useGates(path, selected, issues, poll, ready, show), poll, ready, show, path, selected, gate }
+  const dashboard = useDashboard(issues)
+  const ready = vi.fn(dashboard.updateFromPollData)
+  return { dashboard, ...useGates(path, selected, issues, poll, ready, show), poll, ready, show, path, selected, gate }
 }
 
 describe('useGates', () => {
@@ -175,7 +182,42 @@ describe('gate reconciliation', () => {
     expect(bdGateCreate).toHaveBeenCalledOnce()
   })
 
-  it('does not replace newer Ready data on supersession', async () => {
+  it.each(['list only', 'new Ready', 'verified'] as const)('reconciles dashboard Ready after Gate creation: %s', async scenario => {
+    const { act, state, poll, show, dashboard, selected } = setup()
+    const task: Issue = { ...selected.value!, type: 'task', status: 'open', gates: [] }
+    const other = { ...task, id: 'other' }
+    selected.value = task
+    dashboard.updateFromPollData({ readyIssues: [task] })
+    expect(dashboard.stats.value?.ready).toBe(1)
+    Object.assign(state, { adding: true, value: 'review' })
+    vi.mocked(bdGateCreate).mockResolvedValueOnce('g')
+    const blocked = { ...task, gates: [{ id: 'g', kind: 'human', status: 'open', description: 'review' }] }
+    show.mockResolvedValueOnce(blocked)
+    poll.mockImplementationOnce(async options => {
+      if (scenario === 'verified') return { openIssues: [blocked], closedIssues: [], readyIssues: [] }
+      if (scenario === 'new Ready') dashboard.updateFromPollData({ readyIssues: [other] })
+      options.onSuperseded?.()
+      return null
+    })
+    await act('create')
+    if (scenario === 'list only') {
+      expect(dashboard.stats.value?.ready).toBeNull()
+      expect(dashboard.error.value).toContain('gates.unknown')
+      expect(state.value).toBe('review')
+      dashboard.updateFromPollData({ readyIssues: [other] })
+      expect(dashboard.readyIssues.value).toEqual([other])
+      expect(dashboard.error.value).toBeNull()
+    } else if (scenario === 'new Ready') {
+      expect(dashboard.readyIssues.value).toEqual([other])
+      expect(dashboard.error.value).toBeNull()
+    } else {
+      expect(dashboard.stats.value?.ready).toBe(0)
+      expect(dashboard.error.value).toBeNull()
+      expect(state.result).toContain('gates.created')
+    }
+  })
+
+  it('does not invalidate Ready on a superseded read-only refresh', async () => {
     const { act, poll, ready, state } = setup()
     poll.mockImplementationOnce(async options => { options.onSuperseded?.(); return null })
     await act('refresh')
