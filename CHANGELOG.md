@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Highlights
+
+- **See who still has work left** — the dashboard now shows only assignees with unfinished tasks.
+
+### Fixed
+
+- The Assignees panel no longer counts closed issues or shows assignees with only closed issues.
+
 ## [3.0.0] - 2026-12-25
 
 ### Highlights

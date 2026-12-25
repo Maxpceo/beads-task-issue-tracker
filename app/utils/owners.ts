@@ -32,9 +32,11 @@ export function leaseState(issue: Issue, now: number) {
   return end === null ? 'unknown' : end <= now ? 'expired' : 'until'
 }
 
+/** Summarize assignments and claims for non-closed issues only. */
 export function groupOwners(rows: Issue[], now: number) {
   const groups = new Map<string, { name: string; total: number; expired: number; unknown: number }>()
   for (const row of rows) {
+    if (row.status === 'closed') continue
     const name = row.assignee
     if (!name?.trim()) continue
     const group = groups.get(name) ?? { name, total: 0, expired: 0, unknown: 0 }

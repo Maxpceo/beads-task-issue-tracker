@@ -4,6 +4,7 @@ import type { Issue } from '~/types/issue'
 import type { StatusMeta } from '~/composables/useStatuses'
 import type { ExclusionFilters } from '~/composables/useExclusionFilters'
 import { computeInProgressKpiStatuses, computeWorkflowStatuses } from '~/utils/workflow-statuses'
+import { groupOwners } from '~/utils/owners'
 import { makeDeferred } from '../helpers/deferred'
 
 // Reactive beadsPath — allows mutating mid-promise to simulate project switch
@@ -85,6 +86,22 @@ describe('useDashboard', () => {
     const dashboard = useDashboard(ref(rows))
     dashboard.updateFromPollData({ readyIssues: [] })
     expect(dashboard.visibleIssues.value?.map(row => row.id)).toEqual(['a'])
+  })
+
+  it('counts only non-closed assignments and drops the last owner without clearing issue history', () => {
+    const rows = ref([
+      { ...makeIssue('a'), assignee: 'alice', status: 'blocked' },
+      { ...makeIssue('b'), assignee: 'alice', status: 'closed', leaseExpiresAt: '2026-01-01T00:00:00Z' },
+      { ...makeIssue('c'), assignee: 'bob', status: 'closed' },
+    ])
+    const dashboard = useDashboard(rows)
+    dashboard.updateFromPollData({ readyIssues: [] })
+    const owners = () => groupOwners(dashboard.visibleIssues.value ?? [], Date.parse('2026-02-01T00:00:00Z'))
+    expect(owners()).toEqual([{ name: 'alice', total: 1, expired: 0, unknown: 1 }])
+
+    rows.value[0]!.status = 'closed'
+    expect(owners()).toEqual([])
+    expect(dashboard.visibleIssues.value?.map(issue => issue.assignee)).toEqual(['alice', 'alice', 'bob'])
   })
 
   it('ignores a late slot after A→B→A and distinguishes a refusal from absence', async () => {

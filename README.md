@@ -65,7 +65,7 @@ The table summarizes open Gate conditions under the task title. Details show the
 ### Core
 
 - **Dashboard**: Visual overview of issues by status, type, and priority
-- **Assignees**: The collapsible summary groups tasks before filtering and pagination, excluding hidden and system records. Claims and Merge Slot are read-only. The table shows each claim’s expiry; issue details show the last heartbeat, expiry and full copyable assignee.
+- **Assignees**: The collapsible summary groups tasks before filtering and pagination, excluding closed, hidden and system records. Claims and Merge Slot are read-only. The table shows each claim’s expiry; issue details show the last heartbeat, expiry and full copyable assignee.
 - **Issue Management**: Create, edit, close, and comment on issues
 - **Epic Hierarchy**: Parent/child relationships with collapsible groups and inline progress bars
 - **Multi-Project Support**: Save favorite projects and switch between them instantly
