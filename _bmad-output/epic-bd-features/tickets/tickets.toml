@@ -72,3 +72,63 @@ after = [4]
 hitl = false
 risk = "medium"
 refine = true
+
+[[entry]]
+id = 6
+type = "bug"
+title = "Фильтр исполнителя показывает чужую задачу под эпиком"
+description = "В превью виден ребёнок Bob, хотя список отфильтрован по Alice."
+verify = "Сравнить ID превью для разных и одинаковых исполнителей. Сверить общий прогресс до и после сброса."
+covers = ["REQ-06"]
+invariants = ["INV-1","INV-2","INV-3","INV-4","INV-5"]
+context = ["_bmad-output/epic-bd-features/architecture.md","_bmad-output/epic-bd-features/epic-bd-features-retrospective.md","_bmad-output/epic-bd-features/mockups/01-owners.png"]
+references = ["architecture — _bmad-output/epic-bd-features/architecture.md, раздел 1","retro — _bmad-output/epic-bd-features/epic-bd-features-retrospective.md, F1","design — _bmad-output/epic-bd-features/mockups/01-owners.png"]
+after = [5]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 7
+type = "bug"
+title = "После изменения Gate может остаться старый Ready"
+description = "При вытеснении проверки одной загрузкой списка старый Ready может остаться на дашборде."
+verify = "Проверить оба порядка ответов и успешное обновление. Сверить отсутствие ложного нуля."
+covers = ["REQ-18"]
+invariants = ["INV-1","INV-2","INV-3","INV-4","INV-5"]
+context = ["_bmad-output/epic-bd-features/architecture.md","_bmad-output/epic-bd-features/epic-bd-features-retrospective.md","_bmad-output/epic-bd-features/mockups/02-controls.png"]
+references = ["architecture — _bmad-output/epic-bd-features/architecture.md, раздел 2","retro — _bmad-output/epic-bd-features/epic-bd-features-retrospective.md, F2","design — _bmad-output/epic-bd-features/mockups/02-controls.png"]
+after = [6]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 8
+type = "bug"
+title = "Сохранённые ожидания Gate выглядят актуальными при неполном чтении"
+description = "Таблица представляет прошлую причину ожидания как актуальную при неизвестном счётчике карточки."
+verify = "Проверить таблицу, свёрнутый эпик и карточку при переходах полный → неполный → полный, включая подтверждённое отсутствие Gate."
+covers = ["REQ-09","REQ-10"]
+invariants = ["INV-1","INV-2","INV-3","INV-4","INV-5"]
+context = ["_bmad-output/epic-bd-features/architecture.md","_bmad-output/epic-bd-features/epic-bd-features-retrospective.md","_bmad-output/epic-bd-features/mockups/02-gates.png"]
+references = ["architecture — _bmad-output/epic-bd-features/architecture.md, раздел 2","retro — _bmad-output/epic-bd-features/epic-bd-features-retrospective.md, F3","design — _bmad-output/epic-bd-features/mockups/02-gates.png"]
+after = [7]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 9
+type = "bug"
+title = "Обычная форма может отложить задачу после чужого захвата без предупреждения"
+description = "Старая форма может отправить deferred, не проверив актуальный захват."
+verify = "Смоделировать внешнее назначение, смену исполнителя и отказ чтения. Проверить отсутствие записи, сохранность ввода и подтверждённое откладывание неизменённой задачи."
+covers = ["REQ-30"]
+invariants = ["INV-1","INV-2","INV-3","INV-4","INV-5"]
+context = ["_bmad-output/epic-bd-features/architecture.md","_bmad-output/epic-bd-features/epic-bd-features-retrospective.md","_bmad-output/epic-bd-features/mockups/04-dates.png"]
+references = ["architecture — _bmad-output/epic-bd-features/architecture.md, раздел 4","retro — _bmad-output/epic-bd-features/epic-bd-features-retrospective.md, F4","design — _bmad-output/epic-bd-features/mockups/04-dates.png"]
+after = [8]
+hitl = false
+risk = "high"
+refine = true

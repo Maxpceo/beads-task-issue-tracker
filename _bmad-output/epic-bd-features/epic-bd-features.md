@@ -112,3 +112,8 @@ risk: high
 - [Решения и границы данных](architecture.md) · [Проверки](test-plan.md) · [Снимки и интерактивные макеты](mockups/README.md)
 - [Аудит](../research-bd-integration/audit.md) · [Матрица](../research-bd-integration/matrix.md) · [Очередь](tickets/tickets.toml)
 - Для сверки: `bd context --json`, `bd show y11w`, `bd ready --limit=0`, `uv run _bmad/method/scripts/tickets.py --project-root "$PWD" next _bmad-output/epic-bd-features`. Назначения и закрытие — в Beads, локальный план — в BMAD. При расхождении остановиться и выяснить причину.
+
+## Notes
+
+- Source conflict: F1–F4 [ретроспективы](epic-bd-features-retrospective.md) — реализация расходится с REQ-06, REQ-18, REQ-09/10, REQ-30 и INV-3.
+- Decision: 2026-12-25 Максим поручил создать и выполнить четыре исправления F1–F4 по критериям A1–A4, не менять исходные требования. После истории 5 — задачи 6 → 7 → 8 → 9: общий список, опрос после записи, отображение Gate и защита записи. Одна очередь для пересекающихся изменений состояния и проверок. Только короткие проверки, без повторения длинных серий. Этап vegk не начат.
