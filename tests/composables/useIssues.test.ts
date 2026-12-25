@@ -357,6 +357,40 @@ describe('fetchPollData — stale-path guard', () => {
     expect(state.selectedIssue.value?.id).toBe('a')
   })
 
+  it('limits collapsed previews to the selected assignee without changing epic progress', () => {
+    const filters = ref(useFilters().filters.value)
+    vi.stubGlobal('useFilters', () => ({ ...useFilters(), filters }))
+    try {
+      const { issues, groupedIssues, pageSize } = useIssues()
+      const epic = { ...makeIssue('p-1'), type: 'epic', assignee: 'Alice' }
+      const bob = { ...makeIssue('p-1.1', 'in_progress'), assignee: 'Bob', dueAt: '2026-12-26T12:00:00Z' }
+      const alice = { ...makeIssue('p-1.2', 'in_progress'), assignee: 'Alice' }
+      issues.value = [epic, bob, makeIssue('p-1.3', 'closed')]
+      filters.value.assignee = ['Alice']
+      expect(groupedIssues.value).toMatchObject([{ epic, children: [], childCount: 2, closedChildCount: 1 }])
+      expect(groupedIssues.value[0]?.inProgressChild).toBeUndefined()
+
+      issues.value.push(alice)
+      const progress = { childCount: 3, closedChildCount: 1 }
+      expect(groupedIssues.value).toMatchObject([{
+        ...progress, children: [alice], inProgressChild: { id: alice.id, title: alice.title },
+      }])
+      const originalSize = pageSize.value
+      try {
+        pageSize.value = 1
+        expect(groupedIssues.value).toMatchObject([{ epic, children: [], inProgressChild: { id: alice.id } }])
+      } finally {
+        pageSize.value = originalSize
+      }
+      filters.value.assignee = []
+      expect(groupedIssues.value).toMatchObject([{
+        ...progress, inProgressChild: { id: bob.id, dueAt: bob.dueAt },
+      }])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('counts all epic children in Ready without restoring an unready parent', () => {
     const { issues, readyOnly, dashboard, groupedIssues } = useIssues()
     const epic = { ...makeIssue('epic'), type: 'epic' }

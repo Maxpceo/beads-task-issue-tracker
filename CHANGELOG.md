@@ -16,6 +16,7 @@
 
 ### Fixed
 
+- Collapsed epics now preview only active tasks matching the selected assignee while still counting all children toward progress.
 - Server-mode Dolt projects with a named database open without a local `.dolt` directory. Failed Ready queries no longer trigger repeated polls from the app’s own reads.
 - Refreshes now update comment counts and linked issue details. Removing a dependency clears it from both issues.
 - `br search` no longer changes project totals. Ready hides inactive status filters without changing saved preferences.

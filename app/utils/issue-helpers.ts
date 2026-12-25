@@ -487,6 +487,7 @@ export function applyExclusions(issues: Issue[], exclusions: Exclusions): Issue[
 
 /**
  * Group issues into epic/children hierarchy.
+ * Optional previewIds limit active child previews before pagination, not progress totals.
  *
  * By default, epic grouping is preserved even when the epic itself is filtered out
  * (e.g. clicking a KPI card narrows statuses), as long as at least one child
@@ -506,6 +507,7 @@ export function groupIssues(
   paginatedIssues: Issue[],
   allIssues: Issue[],
   restoreFilteredEpics = true,
+  previewIds?: ReadonlySet<string>,
 ): IssueGroup[] {
   const groups: IssueGroup[] = []
   const processedIds = new Set<string>()
@@ -558,7 +560,7 @@ export function groupIssues(
   const buildEpicGroup = (epic: Issue): IssueGroup => {
     const filteredChildren = (filteredEpicChildrenMap.get(epic.id) || []).sort(compareChildIssues)
     const allChildren = (allEpicChildrenMap.get(epic.id) || []).sort(compareChildIssues)
-    const inProgressChild = allChildren.find(c => c.status === 'in_progress')
+    const inProgressChild = allChildren.find(c => c.status === 'in_progress' && (!previewIds || previewIds.has(c.id)))
     return {
       epic,
       children: filteredChildren,

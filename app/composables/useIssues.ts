@@ -643,6 +643,10 @@ export function useIssues() {
   // Computed for hierarchical grouping of epics and their children
   const groupedIssues = computed((): IssueGroup[] => {
     const restoreParents = !metadataConditions.value.length && !overdueOnly.value && !showingReady.value && !filters.value.assignee.length
+    if (filters.value.assignee.length && !filters.value.search?.trim() && !overdueOnly.value) {
+      const previewIds = new Set(filteredIssues.value.map(row => row.id))
+      return groupIssuesPure(paginatedIssues.value, issues.value, restoreParents, previewIds)
+    }
     const groups = groupIssuesPure(paginatedIssues.value, issues.value, restoreParents)
     if (metadataConditions.value.length || overdueOnly.value) {
       const matchingIds = metadataConditions.value.length ? new Set(filteredIssues.value.map(row => row.id)) : overdue.value.ids
