@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-25
+
 ### Highlights
 
 - **Breaking change: Tracker now requires `bd`.** If you used `br`, your project stays closed until you choose **Use bd**. Switching tools does not authorize a data migration.
