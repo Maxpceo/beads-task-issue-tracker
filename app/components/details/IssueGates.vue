@@ -44,6 +44,7 @@ const editing = computed(() => state.adding || state.decision || state.check?.su
       <Button type="submit" size="sm" :disabled="state.busy">{{ $t('gates.create') }}</Button>
     </form>
     <article v-for="gate in issue.gates" :key="gate.id" class="space-y-1 rounded border p-2">
+      <p v-if="issue.gatesStale" class="font-medium text-amber-800 dark:text-amber-300">{{ $t('gates.unverified') }}</p>
       <strong>{{ gate.kind || $t('gates.noData') }}</strong>
       <span v-if="gate.kind === 'timer'"> · {{ timerText(gate) }}</span>
       <span v-else-if="gate.kind !== 'human'"> · {{ gate.target || $t('gates.noData') }}</span>

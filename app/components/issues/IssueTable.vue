@@ -633,7 +633,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                       </Tooltip>
                     </div>
                     <DateSummary v-if="col.id === 'title' && (group.epic.dueAt !== null || group.epic.status === 'deferred' || group.epic.deferUntil)" :issue="group.epic" />
-                    <GateSummary v-if="col.id === 'title' && group.epic.gates?.length" :gates="group.epic.gates" />
+                    <GateSummary v-if="col.id === 'title' && group.epic.gates?.length" :issue="group.epic" />
                   </template>
 
                   <template v-else-if="col.id === 'status'">
@@ -723,7 +723,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                     <span class="font-mono font-medium" :style="{ color: `var(--color-priority-${group.inProgressChild.priority})` }">{{ getShortId(group.inProgressChild.id) }}</span>
                     <div class="truncate">{{ group.inProgressChild.title }}
                       <DateSummary v-if="(group.inProgressChild.dueAt !== null || group.inProgressChild.status === 'deferred' || group.inProgressChild.deferUntil)" :issue="group.inProgressChild" />
-                      <GateSummary v-if="group.inProgressChild.gates?.length" :gates="group.inProgressChild.gates" />
+                      <GateSummary v-if="group.inProgressChild.gates?.length" :issue="group.inProgressChild" />
                     </div>
                   </div>
                 </TableCell>
@@ -792,7 +792,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                     <template v-else-if="col.id === 'title'">
                       <span class="text-xs font-medium [overflow-wrap:anywhere]" :class="titleClass" :title="child.title">{{ child.title }}</span>
                       <DateSummary v-if="(child.dueAt !== null || child.status === 'deferred' || child.deferUntil)" :issue="child" />
-                      <GateSummary v-if="child.gates?.length" :gates="child.gates" />
+                      <GateSummary v-if="child.gates?.length" :issue="child" />
                     </template>
 
                     <template v-else-if="col.id === 'status'">
@@ -905,7 +905,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                   <template v-else-if="col.id === 'title'">
                     <span class="text-xs font-medium [overflow-wrap:anywhere]" :class="titleClass" :title="issue.title">{{ issue.title }}</span>
                     <DateSummary v-if="(issue.dueAt !== null || issue.status === 'deferred' || issue.deferUntil)" :issue="issue" />
-                    <GateSummary v-if="issue.gates?.length" :gates="issue.gates" />
+                    <GateSummary v-if="issue.gates?.length" :issue="issue" />
                   </template>
 
                   <template v-else-if="col.id === 'status'">
@@ -1019,7 +1019,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
               <template v-else-if="col.id === 'title'">
                 <span class="text-xs font-medium [overflow-wrap:anywhere]" :class="titleClass" :title="issue.title">{{ issue.title }}</span>
                 <DateSummary v-if="(issue.dueAt !== null || issue.status === 'deferred' || issue.deferUntil)" :issue="issue" />
-                <GateSummary v-if="issue.gates?.length" :gates="issue.gates" />
+                <GateSummary v-if="issue.gates?.length" :issue="issue" />
               </template>
 
               <template v-else-if="col.id === 'status'">

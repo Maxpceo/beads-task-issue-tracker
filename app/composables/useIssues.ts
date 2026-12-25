@@ -43,7 +43,7 @@ export interface IssueGroup {
   children: Issue[]   // child issues of the epic
   childCount: number
   closedChildCount: number
-  inProgressChild?: Pick<Issue, 'id' | 'title' | 'priority' | 'gates' | 'status' | 'dueAt' | 'deferUntil'>
+  inProgressChild?: Pick<Issue, 'id' | 'title' | 'priority' | 'gates' | 'gatesStale' | 'status' | 'dueAt' | 'deferUntil'>
 }
 
 // Notifier for local write operations — armed by index.vue via setLocalWriteNotifier()

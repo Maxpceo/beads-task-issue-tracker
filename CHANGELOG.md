@@ -16,6 +16,7 @@
 
 ### Fixed
 
+- Mark previously loaded Gate waits as unverified in the table, collapsed epic previews, and issue details after an incomplete refresh.
 - After a Gate change, the dashboard shows Ready as unavailable if a list refresh interrupts verification without updating Ready.
 - Collapsed epics now preview only active tasks matching the selected assignee while still counting all children toward progress.
 - Server-mode Dolt projects with a named database open without a local `.dolt` directory. Failed Ready queries no longer trigger repeated polls from the app’s own reads.
