@@ -16,6 +16,7 @@
 
 ### Fixed
 
+- Recheck status and assignee before deferring from the edit form. A changed claim requires fresh confirmation without losing the draft.
 - Mark previously loaded Gate waits as unverified in the table, collapsed epic previews, and issue details after an incomplete refresh.
 - After a Gate change, the dashboard shows Ready as unavailable if a list refresh interrupts verification without updating Ready.
 - Collapsed epics now preview only active tasks matching the selected assignee while still counting all children toward progress.

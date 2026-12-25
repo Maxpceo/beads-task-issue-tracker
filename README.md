@@ -52,7 +52,7 @@ History reads are on demand. Return to **Card** without losing a draft, then reo
 
 ### Deadlines and deferral
 
-In **Dates**, choose a shortcut or enter a local date and time. Deadlines are independent of deferral. Defer until a future time, defer indefinitely, or return to `open` early. Deferring ends an active claim; Tracker does not reclaim the issue. A timed return is confirmed by bd, not by the clock alone. If verification fails, refresh before retrying.
+In **Dates**, choose a shortcut or enter a local date and time. Deadlines are independent of deferral. Defer until a future time, defer indefinitely, or return to `open` early. Deferring ends an active claim; Tracker does not reclaim the issue. If the status or assignee changes while you edit, the form keeps your draft and asks you to confirm deferral again. A timed return is confirmed by bd, not by the clock alone. If verification fails, refresh before retrying.
 
 **Overdue** replaces the current filters with the dashboard’s matching tasks, including deferred tasks but not closed ones. The count updates as deadlines pass; partial results are marked.
 

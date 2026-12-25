@@ -155,6 +155,8 @@ export interface CreateIssuePayload {
 }
 
 export interface UpdateIssuePayload {
+  /** Status and full assignee covered by the deferral warning, not draft values. */
+  expectedClaim?: { status: IssueStatus; assignee: string }
   title?: string
   description?: string
   type?: IssueType

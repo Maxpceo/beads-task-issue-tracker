@@ -661,6 +661,8 @@ pub struct CreatePayload {
 
 #[derive(Debug, Deserialize)]
 pub struct UpdatePayload {
+    #[serde(rename = "expectedClaim")]
+    pub expected_claim: Option<ExpectedClaim>,
     pub title: Option<String>,
     pub description: Option<String>,
     #[serde(rename = "type")]
@@ -3043,6 +3045,23 @@ fn notes_update_args(notes: &str, client: Option<BdVersion>) -> Result<Vec<Strin
     Ok(vec!["--notes".into(), notes.into()])
 }
 
+/// Bind the entire edit to the ownership checked by the form, including unassigned issues.
+#[derive(Debug, Deserialize)]
+pub struct ExpectedClaim {
+    status: String,
+    assignee: String,
+}
+
+fn deferral_guards(updates: &UpdatePayload) -> Result<Vec<String>, String> {
+    if updates.status.as_deref() != Some("deferred") {
+        return Ok(Vec::new());
+    }
+    let claim = updates.expected_claim.as_ref()
+        .filter(|claim| !claim.status.trim().is_empty())
+        .ok_or("DEFER_UNVERIFIED")?;
+    Ok(vec![format!("--if-status={}", claim.status), format!("--if-assignee={}", claim.assignee)])
+}
+
 #[tauri::command]
 async fn bd_update(id: String, updates: UpdatePayload) -> Result<Option<Issue>, String> {
     // Always log update calls for debugging (regardless of LOGGING_ENABLED)
@@ -3111,8 +3130,14 @@ async fn bd_update(id: String, updates: UpdatePayload) -> Result<Option<Issue>, 
         args.push(parent.clone());
     }
 
+    // bd checks both guards atomically, closing the race after the form's show.
+    args.extend(deferral_guards(&updates)?);
     log::info!("[bd_update] Executing: bd update {}", args.join(" "));
-    let output = execute_bd("update", &args, updates.cwd.as_deref())?;
+    let result = run_bd("update", &args, updates.cwd.as_deref(), || Ok(()))?;
+    if updates.status.as_deref() == Some("deferred") && result.status.code() == Some(13) {
+        return Err("DEFER_TARGET_CHANGED".into());
+    }
+    let output = bd_stdout(result)?;
 
     log::info!("[bd_update] Raw output: {}", output.chars().take(500).collect::<String>());
 
@@ -5900,6 +5925,18 @@ exit 1
             assert_eq!(std::fs::read_to_string(root.join("calls")).unwrap(), calls);
             assert_eq!(std::fs::read_to_string(&jsonl).unwrap(), r#"{"id":"test-1"}"#);
         }
+    }
+
+    #[test]
+    fn deferral_guards_require_both_expected_fields_only_for_deferral() {
+        let guards = |json| deferral_guards(&serde_json::from_str(json).unwrap());
+        assert!(guards(r#"{"title":"edited"}"#).unwrap().is_empty());
+        assert!(guards(r#"{"status":"deferred"}"#).is_err());
+        assert!(guards(r#"{"status":"deferred","expectedClaim":{"status":"","assignee":""}}"#).is_err());
+        assert_eq!(guards(r#"{"status":"deferred","expectedClaim":{"status":"open","assignee":""}}"#).unwrap(),
+            ["--if-status=open", "--if-assignee="]);
+        assert_eq!(guards(r#"{"status":"deferred","assignee":"edited","expectedClaim":{"status":"in_progress","assignee":"Alice"}}"#).unwrap(),
+            ["--if-status=in_progress", "--if-assignee=Alice"]);
     }
 
     #[test]

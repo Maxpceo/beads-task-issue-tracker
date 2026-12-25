@@ -110,19 +110,28 @@ const parentSelectValue = computed({
 })
 
 const confirmDeferral = ref(false)
-watch([() => props.issue?.id, () => props.issue?.status, () => props.issue?.assignee, () => form.status], () => {
-  confirmDeferral.value = false
+let needsConfirmation = false
+watch([() => props.issue?.id, () => form.status], () => { confirmDeferral.value = false })
+watch([() => props.issue?.id, () => props.issue?.status, () => props.issue?.assignee ?? ''], ([id], [previousId]) => {
+  needsConfirmation = id === previousId
+  confirmDeferral.value = needsConfirmation && form.status === 'deferred' && original.status !== 'deferred'
 })
 
 const handleSubmit = (confirmed = false) => {
+  if (props.isSaving) return
   if (props.isNew) {
     emit('save', { ...form, parent: form.parent.trim(), estimateMinutes: form.estimateMinutes || undefined })
     return
   }
   const changes = changedIssueFields(original, form)
-  if (!confirmed && losesClaim(props.issue?.status, changes.status)) {
-    confirmDeferral.value = true
-    return
+  if (changes.status === 'deferred' && props.issue) {
+    if (!confirmed && (needsConfirmation || losesClaim(props.issue.status, changes.status))) {
+      confirmDeferral.value = true
+      return
+    }
+    // A rejected guard may be followed by a failed refresh or a return to the original owner.
+    needsConfirmation = true
+    changes.expectedClaim = { status: props.issue.status, assignee: props.issue.assignee ?? '' }
   }
   confirmDeferral.value = false
   if (Object.keys(changes).length) emit('save', changes)
@@ -379,7 +388,8 @@ const attachFile = async () => {
 
     <!-- Footer fixe: boutons -->
     <div v-if="confirmDeferral" role="alert" class="space-y-2 border-t pt-3 text-xs">
-      <p>{{ t('dates.claim') }}</p>
+      <p class="wrap-anywhere">{{ t('dates.confirmTarget', { status: issue?.status, assignee: issue?.assignee || t('details.empty.unassigned') }) }}</p>
+      <p v-if="losesClaim(issue?.status, form.status)">{{ t('dates.claim') }}</p>
       <Button type="button" size="sm" variant="outline" @click="confirmDeferral = false">{{ t('common.cancel') }}</Button>
       <Button type="button" size="sm" :disabled="isSaving" @click="handleSubmit(true)">{{ t('common.confirm') }}</Button>
     </div>

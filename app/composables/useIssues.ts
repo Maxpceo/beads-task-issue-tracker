@@ -813,8 +813,29 @@ export function useIssues() {
     isUpdating.value = true
     error.value = null
 
+    const path = getPath()
     try {
-      const data = await bdUpdate(id, payload, getPath())
+      if (payload.status === 'deferred') {
+        const request = ++detailRequest
+        const expected = payload.expectedClaim
+        const current = path && expected ? await bdShow(id, path).catch(() => null) : null
+        if (request !== detailRequest || path !== getPath() || selectedIssue.value?.id !== id) return null
+        if (!expected || !current?.status?.trim() || current.id !== id || current.listIncomplete) {
+          error.value = t('dates.claimUnverified')
+          return null
+        }
+        if (current.status !== expected.status || (current.assignee ?? '') !== expected.assignee) {
+          const { status, assignee, heartbeatAt, leaseExpiresAt } = current
+          selectedIssue.value = { ...selectedIssue.value, status, assignee, heartbeatAt, leaseExpiresAt }
+          error.value = t('dates.claimChanged')
+          return null
+        }
+      }
+      const data = await bdUpdate(id, payload, path)
+      if (payload.status === 'deferred' && data?.status !== 'deferred') {
+        error.value = t('dates.claimUnverified')
+        return null
+      }
 
       // Update local list directly with API response (no need to refetch)
       if (data) {
@@ -832,11 +853,15 @@ export function useIssues() {
 
       return data
     } catch (e) {
-      error.value = e instanceof Error ? e.message : typeof e === 'string' ? e : null
+      if (e === 'DEFER_TARGET_CHANGED' && path === getPath() && selectedIssue.value?.id === id) {
+        const current = await fetchIssue(id, { preserveSelection: true })
+        error.value = t(current ? 'dates.claimChanged' : 'dates.claimUnverified')
+      } else {
+        error.value = e instanceof Error ? e.message : typeof e === 'string' ? e : null
+      }
       return null
     } finally {
       isUpdating.value = false
-
     }
   }
 

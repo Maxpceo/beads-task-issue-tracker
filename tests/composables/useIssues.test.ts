@@ -626,6 +626,72 @@ it('deletes only the chosen issue without a follow-up purge or a complete list',
 })
 
 describe('updateIssue', () => {
+  it.each([
+    ['open', '', 'in_progress', 'Alice'],
+    ['in_progress', 'Alice', 'in_progress', 'Bob'],
+    ['open', '', 'blocked', ''],
+  ] as const)('rejects stale deferral %s/%s → %s/%s before any write', async (status, assignee, next, owner) => {
+    resetForTests()
+    const { selectIssue, selectedIssue, updateIssue, error } = useIssues()
+    selectIssue({ ...makeIssue('a-1', status), assignee })
+    const current = { ...makeIssue('a-1', next), assignee: owner }
+    vi.mocked(bdShow).mockResolvedValueOnce(current).mockResolvedValueOnce(current)
+    vi.mocked(bdUpdate).mockClear()
+    const draft = { title: 'Edited', status: 'deferred', expectedClaim: { status, assignee } }
+    expect(await updateIssue('a-1', draft)).toBeNull()
+    expect(bdUpdate).not.toHaveBeenCalled()
+    expect(error.value).toBe('dates.claimChanged')
+    expect(selectedIssue.value).toMatchObject({ status: next, assignee: owner })
+    const retry = { ...draft, expectedClaim: { status: next, assignee: owner } }
+    vi.mocked(bdUpdate).mockResolvedValueOnce({ ...current, ...retry })
+    expect(await updateIssue('a-1', retry)).toMatchObject({ title: 'Edited', status: 'deferred' })
+    expect(bdUpdate).toHaveBeenCalledExactlyOnceWith('a-1', retry, beadsPathRef.value)
+  })
+
+  it('refreshes a guard mismatch between show and update without replaying the edit', async () => {
+    resetForTests()
+    const { selectIssue, selectedIssue, updateIssue, error } = useIssues()
+    const issue = makeIssue('a-1')
+    selectIssue(issue)
+    vi.mocked(bdShow).mockResolvedValueOnce(issue).mockResolvedValueOnce({ ...issue, assignee: 'Bob' })
+    vi.mocked(bdUpdate).mockClear().mockRejectedValueOnce('DEFER_TARGET_CHANGED')
+    expect(await updateIssue('a-1', { status: 'deferred', expectedClaim: { status: 'open', assignee: '' } })).toBeNull()
+    expect(bdUpdate).toHaveBeenCalledTimes(1)
+    expect(error.value).toBe('dates.claimChanged')
+    expect(selectedIssue.value?.assignee).toBe('Bob')
+  })
+
+  it('does not apply an earlier form submission after the same issue is reopened', async () => {
+    resetForTests()
+    const { selectIssue, updateIssue } = useIssues()
+    const issue = makeIssue('a-1')
+    selectIssue(issue)
+    const show = makeDeferred<Issue>()
+    vi.mocked(bdShow).mockReturnValueOnce(show.promise)
+    vi.mocked(bdUpdate).mockClear()
+    const pending = updateIssue('a-1', { status: 'deferred', expectedClaim: { status: 'open', assignee: '' } })
+    selectIssue(null)
+    selectIssue(issue)
+    show.resolve(issue)
+    expect(await pending).toBeNull()
+    expect(bdUpdate).not.toHaveBeenCalled()
+  })
+
+  it('refuses unverifiable deferral without clearing the selection', async () => {
+    resetForTests()
+    const { selectIssue, selectedIssue, updateIssue, error } = useIssues()
+    const original = makeIssue('a-1')
+    selectIssue(original)
+    vi.mocked(bdShow).mockRejectedValueOnce('denied').mockResolvedValueOnce(null).mockResolvedValueOnce(makeIssue('b-1'))
+    vi.mocked(bdUpdate).mockClear()
+    for (let i = 0; i < 3; i++) {
+      expect(await updateIssue('a-1', { status: 'deferred', expectedClaim: { status: 'open', assignee: '' } })).toBeNull()
+      expect(error.value).toBe('dates.claimUnverified')
+      expect(selectedIssue.value).toEqual(original)
+    }
+    expect(bdUpdate).not.toHaveBeenCalled()
+  })
+
   it('keeps the selection on rejection or null and exposes only the confirmed retry on reopen', async () => {
     resetForTests()
     const { selectIssue, selectedIssue, issues, error, updateIssue, fetchIssue } = useIssues()
