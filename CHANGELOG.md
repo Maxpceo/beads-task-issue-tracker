@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-25
+
 ### Highlights
 
 - **See who still has work left** — the dashboard now shows only assignees with unfinished tasks.
