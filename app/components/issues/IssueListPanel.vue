@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import type { Issue, IssueStatus, IssueType, IssuePriority, ColumnConfig } from '~/types/issue'
 import type { IssueGroup } from '~/composables/useIssues'
+import type { MetadataCondition, MetadataIndex } from '~/utils/metadata'
+import MetadataFilter from './MetadataFilter.vue'
 import IssuesToolbar from '~/components/issues/IssuesToolbar.vue'
 import FilterChips from '~/components/issues/FilterChips.vue'
 import IssueTable from '~/components/issues/IssueTable.vue'
@@ -9,7 +11,13 @@ const { statusLoadFailed } = useStatuses()
 const searchValue = defineModel<string>('search', { required: true })
 const selectedIds = defineModel<string[]>('selectedIds', { required: true })
 
+const metadataDraft = defineModel<MetadataCondition[] | null>('metadataDraft', { required: true })
+const metadataConditions = defineModel<MetadataCondition[]>('metadataConditions', { required: true })
+
 defineProps<{
+  getMetadataIndex: () => MetadataIndex
+  metadataIncomplete: boolean
+  metadataError?: string | null
   filters: { status: IssueStatus[]; type: IssueType[]; priority: IssuePriority[]; labels: string[]; assignee: string[] }
   availableLabels: string[]
   availableAssignees: string[]
@@ -102,12 +110,23 @@ const handleSort = (field: string | null, direction: 'asc' | 'desc') => {
       @remove-assignee="emit('toggle-assignee', $event)"
       @clear-all="emit('clear-filters')"
     />
+    <MetadataFilter
+      v-model="metadataConditions"
+      v-model:draft="metadataDraft"
+      :get-index="getMetadataIndex"
+      :total="totalCount"
+      :incomplete="metadataIncomplete"
+      :error="metadataError"
+    />
   </div>
 
   <div class="flex-1 overflow-auto p-4">
     <IssueTable
       v-model:selected-ids="selectedIds"
       :issues="issues"
+      :metadata-conditions="metadataConditions"
+      :metadata-index="metadataConditions.length ? getMetadataIndex() : undefined"
+      :metadata-incomplete="metadataIncomplete && !!metadataConditions.length"
       :grouped-issues="groupedIssues"
       :columns="columns"
       :selected-id="selectedId"

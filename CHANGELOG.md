@@ -4,6 +4,7 @@
 
 ### Added
 
+- Filter issues locally by metadata keys and exact values, preview matches, and see matching fields in the table.
 - Set deadlines, defer tasks with or without a return time, and open the dashboard’s live overdue list.
 - Open issue history on demand to compare changes by author, read comments, and see repeated assignments across versions without losing card drafts.
 - See Gate waits alongside ordinary blockers, create all five Gate types, preview and confirm project checks, and approve or manually close individual waits with explicit confirmation.

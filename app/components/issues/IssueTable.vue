@@ -10,6 +10,8 @@ import {
   TableHeader,
   TableRow,
 } from '~/components/ui/table'
+import type { MetadataCondition, MetadataIndex } from '~/utils/metadata'
+import MetadataSummary from './MetadataSummary.vue'
 import DateSummary from './DateSummary.vue'
 import GateSummary from './GateSummary.vue'
 import TypeBadge from '~/components/issues/TypeBadge.vue'
@@ -57,6 +59,9 @@ const props = defineProps<{
   selectedIds?: string[]
   hasMore?: boolean
   totalCount?: number
+  metadataConditions?: MetadataCondition[]
+  metadataIndex?: MetadataIndex
+  metadataIncomplete?: boolean
   externalSortColumn?: string | null
   externalSortDirection?: 'asc' | 'desc'
   newlyAddedIds?: Set<string>
@@ -286,6 +291,11 @@ const { viewport, displayColumns: visibleColumns, density, layout, titleLines, d
 const titleClass = computed(() => titleLines.value === 1 ? 'line-clamp-1' : titleLines.value === 2 ? 'line-clamp-2' : 'block')
 const now = useNow({ interval: 30_000 })
 const midnight = computed(() => new Date(now.value).setHours(0, 0, 0, 0))
+const metadataColumn = computed(() => {
+  const columns = visibleColumns.value
+  if (columns.some(col => col.id === 'title')) return 'title'
+  return columns.find(col => col.id !== 'pinned')?.id ?? columns[0]?.id
+})
 const progressColumn = computed(() => {
   if (layout.value.frozen.title) return 'title'
   if (visibleColumns.value.some(col => col.id === 'type')) return 'type'
@@ -493,7 +503,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
             :colspan="visibleColumns.length + (multiSelectMode ? 1 : 0)"
             class="h-24 text-center text-muted-foreground"
           >
-            {{ t('issues.table.empty') }}
+            {{ metadataIncomplete ? $t('metadataFilter.partial') : t('issues.table.empty') }}
           </TableCell>
         </TableRow>
 
@@ -669,6 +679,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                   <template v-else>
                     <span class="text-xs">{{ getIssueField(group.epic, col.id) }}</span>
                   </template>
+                  <MetadataSummary v-if="metadataConditions?.length && col.id === metadataColumn" class="whitespace-normal" :conditions="metadataConditions" :fields="metadataIndex?.get(group.epic.id)" />
                 </TableCell>
               </TableRow>
 
@@ -827,6 +838,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                     <template v-else>
                       <span class="text-xs">{{ getIssueField(child, col.id) }}</span>
                     </template>
+                    <MetadataSummary v-if="metadataConditions?.length && col.id === metadataColumn" class="whitespace-normal" :conditions="metadataConditions" :fields="metadataIndex?.get(child.id)" />
                   </TableCell>
                 </TableRow>
               </template>
@@ -939,6 +951,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                   <template v-else>
                     <span class="text-xs">{{ getIssueField(issue, col.id) }}</span>
                   </template>
+                  <MetadataSummary v-if="metadataConditions?.length && col.id === metadataColumn" class="whitespace-normal" :conditions="metadataConditions" :fields="metadataIndex?.get(issue.id)" />
                 </TableCell>
               </TableRow>
             </template>
@@ -1052,6 +1065,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
               <template v-else>
                 <span class="text-xs">{{ getIssueField(issue, col.id) }}</span>
               </template>
+              <MetadataSummary v-if="metadataConditions?.length && col.id === metadataColumn" class="whitespace-normal" :conditions="metadataConditions" :fields="metadataIndex?.get(issue.id)" />
             </TableCell>
           </TableRow>
         </template>

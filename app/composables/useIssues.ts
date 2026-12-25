@@ -1,9 +1,10 @@
 import { ref, computed, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { Issue, CreateIssuePayload, UpdateIssuePayload } from '~/types/issue'
+import { isSystemIssueType, type Issue, type CreateIssuePayload, type UpdateIssuePayload } from '~/types/issue'
 import { useNotification } from '~/composables/useNotification'
 import { bdList, bdCount, bdShow, bdCreate, bdUpdate, bdClose, bdDelete, bdAddComment, bdAddDependency, bdRemoveDependency, bdAddRelation, bdRemoveRelation, bdCheckChanged, bdPollData, bdPollDataCached, logFrontend, type BdListOptions, type PollData } from '~/utils/bd-api'
 import { useProjectStorage } from '~/composables/useProjectStorage'
+import { indexMetadata, matchesMetadata, type MetadataCondition } from '~/utils/metadata'
 import { overdueSelection } from '~/utils/issue-dates'
 import { useDashboard } from '~/composables/useDashboard'
 import {
@@ -55,6 +56,7 @@ export function setLocalWriteNotifier(fn: (() => void) | null) {
 
 // Shared state across all components (singleton pattern)
 const issues = ref<Issue[]>([])
+const metadataConditions = ref<MetadataCondition[]>([])
 const overdueOnly = ref(false)
 const readyOnly = ref(false)
 const selectedIssue = ref<Issue | null>(null)
@@ -76,7 +78,7 @@ function retainSparseLinks(row: Issue, previous?: Issue) {
 }
 
 function liveFields(issue: Issue) {
-  return [issue.assignee, issue.heartbeatAt, issue.leaseExpiresAt, issue.dueAt, issue.deferUntil, issue.listIncomplete]
+  return [issue.metadata, issue.assignee, issue.heartbeatAt, issue.leaseExpiresAt, issue.dueAt, issue.deferUntil, issue.listIncomplete]
 }
 const isLoading = ref(false)
 const isUpdating = ref(false)
@@ -95,6 +97,7 @@ const newlyAddedIds = ref<Set<string>>(new Set())
 const projectSwitchingDepth = ref(0)
 export const isProjectSwitching = computed(() => projectSwitchingDepth.value > 0)
 export function beginProjectSwitch() {
+  metadataConditions.value = []
   projectSwitchingDepth.value++
   appliedList = ++listRequest
   detailRequest++
@@ -112,6 +115,7 @@ export async function endProjectSwitch() {
  * FOR TESTS ONLY — do not call in production code.
  */
 export function resetForTests() {
+  metadataConditions.value = []
   issues.value = []
   listIncomplete.value = true
   overdueOnly.value = false
@@ -274,6 +278,7 @@ export function useIssues() {
       for (const row of rows) {
         if (!row.listIncomplete) continue
         const previous = known.get(row.id) ?? (selectedIssue.value?.id === row.id ? selectedIssue.value : null)
+        row.metadata ??= previous?.metadata
         row.dueAt ??= previous?.dueAt
         row.deferUntil ??= previous?.deferUntil
         if (!row.assignee || !previous || previous.assignee !== row.assignee) continue
@@ -299,6 +304,7 @@ export function useIssues() {
       current.gatesStale = row.gatesStale
       current.blockedBy = row.blockedBy
     }
+    current.metadata = row.metadata
     current.status = row.status
     current.dueAt = row.dueAt
     current.deferUntil = row.deferUntil
@@ -603,12 +609,20 @@ export function useIssues() {
   }
 
   const showingReady = computed(() => readyOnly.value && !filters.value.search?.trim())
-  const filteredIssues = computed(() => overdueOnly.value
+  const metadataIndex = computed(() => indexMetadata(
+    isProjectSwitching.value ? [] : issues.value.filter(row => !isSystemIssueType(row.type)),
+  ))
+  const standardMatches = computed(() => overdueOnly.value
     ? issues.value.filter(row => overdue.value.ids.has(row.id))
     : filterIssuesPure(
       issues.value, filters.value, exclusions.value, workflowStatuses.value,
       showingReady.value ? dashboard.readyIssues.value : undefined,
     )
+  )
+
+  const filteredIssues = computed(() => metadataConditions.value.length
+    ? standardMatches.value.filter(row => matchesMetadata(metadataIndex.value.get(row.id), metadataConditions.value))
+    : standardMatches.value,
   )
 
   // Computed for sorted issues (default: updatedAt DESC, null = no sort)
@@ -628,11 +642,16 @@ export function useIssues() {
 
   // Computed for hierarchical grouping of epics and their children
   const groupedIssues = computed((): IssueGroup[] => {
-    const restoreParents = !overdueOnly.value && !showingReady.value && !filters.value.assignee.length
+    const restoreParents = !metadataConditions.value.length && !overdueOnly.value && !showingReady.value && !filters.value.assignee.length
     const groups = groupIssuesPure(paginatedIssues.value, issues.value, restoreParents)
-    if (overdueOnly.value) {
+    if (metadataConditions.value.length || overdueOnly.value) {
+      const matchingIds = metadataConditions.value.length ? new Set(filteredIssues.value.map(row => row.id)) : overdue.value.ids
       for (const group of groups) {
-        if (group.inProgressChild && !overdue.value.ids.has(group.inProgressChild.id)) group.inProgressChild = undefined
+        if (group.inProgressChild && !matchingIds.has(group.inProgressChild.id)) {
+          group.inProgressChild = metadataConditions.value.length
+            ? group.children.find(child => child.status === 'in_progress')
+            : undefined
+        }
       }
     }
     return groups
@@ -663,7 +682,7 @@ export function useIssues() {
 
   // Watch filters to reset pagination when they change
   watch(
-    () => filters.value,
+    [() => filters.value, metadataConditions],
     () => {
       resetPagination()
     },
@@ -694,6 +713,7 @@ export function useIssues() {
       if (data.id !== id) return null
       const listed = issues.value.find(issue => issue.id === id)
       if (listed) {
+        if (listAtStart !== appliedList || data.metadata == null) data.metadata = listed.metadata
         if (listAtStart !== appliedList) data.status = listed.status
         if (listAtStart !== appliedList || data.dueAt == null) data.dueAt = listed.dueAt
         if (listAtStart !== appliedList || data.deferUntil == null) data.deferUntil = listed.deferUntil
@@ -1066,6 +1086,7 @@ export function useIssues() {
     appliedList = ++listRequest
     listIncomplete.value = true
     detailRequest++
+    metadataConditions.value = []
     issues.value = []
     selectedIssue.value = null
     lastKnownCount.value = 0
@@ -1077,6 +1098,8 @@ export function useIssues() {
   return {
     issues,
     listIncomplete,
+    metadataConditions,
+    metadataIndex,
     dashboard,
     now,
     overdue,

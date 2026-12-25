@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { MetadataCondition } from '~/utils/metadata'
 import type { Issue, UpdateIssuePayload } from '~/types/issue'
 import { resolveKpiFilter, type KpiFilter, type KpiStatusSets } from '~/utils/issue-helpers'
 import { REVIEW_CHAIN_STATUSES, computeInProgressKpiStatuses, computeFrozenKpiStatuses, computeDoneStatuses } from '~/utils/workflow-statuses'
@@ -74,6 +75,8 @@ const { projects } = useProjects()
 const {
   issues,
   listIncomplete,
+  metadataIndex,
+  metadataConditions,
   dashboard,
   now,
   overdue,
@@ -909,15 +912,29 @@ const navigationBackTarget = computed(() => {
 const searchValue = ref(filters.value.search || '')
 
 watch([beadsPath, filters], () => { overdueOnly.value = false }, { deep: true, flush: 'sync' })
+// A schema refusal temporarily unmounts both the list and its editor.
+const metadataDraft = ref<MetadataCondition[] | null>(null)
+watch(beadsPath, () => { metadataDraft.value = null }, { flush: 'sync' })
+
+// Keep the projection lazy until the first metadata interaction.
+const getMetadataIndex = () => metadataIndex.value
+const metadataError = computed(() => pollPathWarning.value || (listIncomplete.value && issuesError.value) || (showingReady.value && readyError.value) || null)
+const metadataIncomplete = computed(() => listIncomplete.value || !!metadataError.value || isProjectSwitching.value
+  || (overdueOnly.value && overdue.value.partial))
+function clearListFilters() {
+  metadataConditions.value = []
+  clearFilters()
+}
 function showOverdue() {
   searchValue.value = ''
-  clearFilters()
+  clearListFilters()
   readyOnly.value = false
   overdueOnly.value = true
   mobilePanel.value = 'issues'
 }
 
 function showOwner(name: string) {
+  metadataConditions.value = []
   searchValue.value = ''
   selectAssignee(name)
   mobilePanel.value = 'issues'
@@ -990,9 +1007,17 @@ const kpiStatusSets = computed<KpiStatusSets>(() => ({
 }))
 
 // Ready is a transient CLI selection, not a saved status or category.
-watch([beadsPath, () => filters.value.status, readyError], () => {
+watch([beadsPath, () => filters.value.status], () => {
   readyOnly.value = false
 }, { deep: true, flush: 'sync' })
+
+// Keep an active metadata intersection unavailable rather than showing non-Ready matches.
+watch(readyError, () => {
+  if (!metadataConditions.value.length) readyOnly.value = false
+}, { flush: 'sync' })
+watch(metadataConditions, conditions => {
+  if (!conditions.length && readyError.value) readyOnly.value = false
+}, { flush: 'sync' })
 
 const activeKpiFilter = computed<KpiFilter | null>(() =>
   overdueOnly.value ? null : showingReady.value ? 'ready' : resolveKpiFilter({
@@ -1008,6 +1033,7 @@ const handleKpiClick = (kpi: KpiFilter) => {
   if (kpi === 'workflow') {
     setStatusFilter([...workflowStatuses.value])
   } else if (kpi === 'total') {
+    metadataConditions.value = []
     setAllFilters()
   } else if (kpi === 'ready') {
     readyOnly.value = true
@@ -1188,6 +1214,12 @@ watch(
         <template v-else>
           <IssueListPanel
             v-model:search="searchValue"
+            :key="beadsPath"
+            v-model:metadata-conditions="metadataConditions"
+            v-model:metadata-draft="metadataDraft"
+            :get-metadata-index="getMetadataIndex"
+            :metadata-incomplete="metadataIncomplete"
+            :metadata-error="metadataError"
             v-model:selected-ids="selectedIds"
             :filters="listFilters"
             :available-labels="availableLabels"
@@ -1218,7 +1250,7 @@ watch(
             @toggle-assignee="toggleAssignee"
             @toggle-only-active="toggleOnlyActive"
             @remove-label="handleRemoveLabelFilter"
-            @clear-filters="clearFilters"
+            @clear-filters="clearListFilters"
             @select="handleSelectIssue"
             @edit="handleEditIssueFromTable"
             @deselect="handleDeselectIssue"
@@ -1376,7 +1408,7 @@ watch(
           :class="mobilePanel === 'issues' ? 'text-primary border-b-2 border-primary' : 'text-muted-foreground'"
           @click="mobilePanel = 'issues'"
         >
-          Issues ({{ filteredIssues.length }})
+          Issues ({{ metadataConditions.length && metadataIncomplete ? '—' : filteredIssues.length }})
         </button>
         <button
           class="flex-1 py-3 text-sm font-medium transition-colors"
@@ -1434,6 +1466,12 @@ watch(
         <IssueListPanel
           v-else
           v-model:search="searchValue"
+          :key="beadsPath"
+          v-model:metadata-conditions="metadataConditions"
+          v-model:metadata-draft="metadataDraft"
+          :get-metadata-index="getMetadataIndex"
+          :metadata-incomplete="metadataIncomplete"
+          :metadata-error="metadataError"
           v-model:selected-ids="selectedIds"
           :filters="listFilters"
           :available-labels="availableLabels"
@@ -1462,7 +1500,7 @@ watch(
           @toggle-label="toggleLabelFilter"
           @toggle-assignee="toggleAssignee"
           @remove-label="handleRemoveLabelFilter"
-          @clear-filters="clearFilters"
+          @clear-filters="clearListFilters"
           @select="handleSelectIssue"
           @edit="handleEditIssueFromTable"
           @deselect="handleDeselectIssue"

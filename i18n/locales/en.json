@@ -1,4 +1,26 @@
 {
+  "metadataFilter": {
+    "label": "Metadata",
+    "title": "Filter by metadata",
+    "description": "All conditions must match. Values are case-sensitive and must match exactly.",
+    "and": "AND",
+    "field": "Field",
+    "condition": "Condition",
+    "has": "Is present",
+    "equals": "Equals",
+    "remove": "Remove condition: {key}",
+    "value": "Value",
+    "enter": "Enter or choose a value",
+    "add": "Add condition",
+    "partial": "Incomplete data. Match count unavailable.",
+    "noKeys": "No metadata fields found.",
+    "preview": "Before other filters: {count} of {total} issues.",
+    "reset": "Reset conditions",
+    "apply": "Apply",
+    "present": "Has {key}",
+    "found": "Found: {count}",
+    "empty": "No matches. Edit the conditions or remove a filter."
+  },
   "dates": {
     "title": "Dates",
     "due": "Due",

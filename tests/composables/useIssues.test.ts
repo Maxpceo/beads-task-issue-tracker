@@ -102,8 +102,9 @@ vi.mock('~/composables/usePinnedIssues', () => ({
   usePinnedIssues: () => ({ pinnedIssueIds: { value: new Set() } }),
 }))
 
+const excludedLabels: string[] = []
 vi.mock('~/composables/useExclusionFilters', () => ({
-  useExclusionFilters: () => ({ exclusions: { value: { status: [], priority: [], type: [], labels: [], assignee: [] } } }),
+  useExclusionFilters: () => ({ exclusions: { value: { status: [], priority: [], type: [], labels: excludedLabels, assignee: [] } } }),
 }))
 
 // Импортируем после мокирования
@@ -1152,5 +1153,96 @@ describe('date poll reconciliation', () => {
     expect(api.listIncomplete.value).toBe(false)
     expect(api.selectedIssue.value?.dueAt).toBeNull()
     expect(api.overdue.value.ids.size).toBe(0)
+  })
+})
+
+describe('metadata filtering', () => {
+  beforeEach(() => {
+    resetForTests()
+    vi.clearAllMocks()
+  })
+
+  it('includes hidden rows in the preview and global search but not the ordinary list', () => {
+    const filters = ref(useFilters().filters.value)
+    const hidden = { ...makeIssue('hidden'), labels: ['private'], metadata: '{"stage":"review"}' }
+    excludedLabels.push('private')
+    vi.stubGlobal('useFilters', () => ({ ...useFilters(), filters }))
+    try {
+      const api = useIssues()
+      api.issues.value = [hidden, { ...hidden, id: 'system', type: 'gate' }]
+      api.dashboard.updateFromPollData({ readyIssues: [] })
+      api.metadataConditions.value = [{ key: 'stage', value: 'review' }]
+      expect(api.dashboard.visibleIssues.value).toEqual([])
+      expect([...api.metadataIndex.value.keys()]).toEqual(['hidden'])
+      expect(api.filteredIssues.value).toEqual([])
+      filters.value.search = 'hidden'
+      expect(api.filteredIssues.value).toEqual([hidden])
+    } finally {
+      vi.unstubAllGlobals()
+      excludedLabels.length = 0
+    }
+  })
+
+  it('keeps full epic progress while limiting the working child preview to matches', () => {
+    const api = useIssues()
+    const metadata = '{"stage":"review"}'
+    const epic = { ...makeIssue('a-1'), type: 'epic', metadata }
+    const child = { ...makeIssue('a-1.2', 'in_progress'), metadata }
+    api.issues.value = [epic, makeIssue('a-1.1', 'in_progress'), child, makeIssue('a-1.3', 'closed')]
+    api.metadataConditions.value = [{ key: 'stage' }]
+    expect(api.groupedIssues.value).toMatchObject([{
+      epic, children: [child], childCount: 3, closedChildCount: 1, inProgressChild: { id: child.id },
+    }])
+    api.issues.value[2]!.metadata = undefined
+    expect(api.groupedIssues.value[0]?.inProgressChild).toBeUndefined()
+  })
+
+  it('intersects before pagination without restoring a nonmatching epic or starting a read', async () => {
+    const api = useIssues()
+    const children = Array.from({ length: 60 }, (_, i) => ({ ...makeIssue(`a-1.${i}`), metadata: '{"stage":"review"}' }))
+    api.issues.value = [{ ...makeIssue('a-1'), type: 'epic' }, ...children, { ...makeIssue('gate'), type: 'gate', metadata: '{"stage":"review"}' }]
+    api.dashboard.updateFromPollData({ readyIssues: [children[0]!, makeIssue('other')] })
+    api.loadMore()
+    api.metadataConditions.value = [{ key: 'stage', value: 'review' }]
+    await Promise.resolve()
+    expect(api.metadataIndex.value.size).toBe(61)
+    expect(api.filteredIssues.value).toHaveLength(60)
+    expect(api.paginatedIssues.value).toHaveLength(50)
+    expect(api.groupedIssues.value.every(group => !group.epic)).toBe(true)
+    api.readyOnly.value = true
+    expect(api.filteredIssues.value.map(i => i.id)).toEqual(['a-1.0'])
+    expect(bdList).not.toHaveBeenCalled()
+    expect(bdPollData).not.toHaveBeenCalled()
+    api.clearIssues()
+    expect(api.metadataConditions.value).toEqual([])
+    expect(api.metadataIndex.value.size).toBe(0)
+  })
+
+  it('reconciles list, poll, cache, sparse show, partial and project changes without updatedAt', async () => {
+    const api = useIssues()
+    const row = makeIssue('x')
+    api.applyWarmUpSnapshot({ issues: [row], readyIssues: [] })
+    api.dashboard.updateFromPollData({ readyIssues: [] })
+    api.metadataConditions.value = [{ key: 'x', value: '2' }]
+    expect(api.listIncomplete.value).toBe(true)
+    api.selectIssue({ ...row })
+    const metadata = '{"x":2}'
+    vi.mocked(bdList).mockResolvedValueOnce([{ ...row, metadata }])
+    await api.fetchIssues()
+    expect(api.filteredIssues.value).toHaveLength(1)
+    expect(api.selectedIssue.value?.metadata).toBe(metadata)
+    vi.mocked(bdShow).mockResolvedValueOnce({ ...row })
+    await api.fetchIssue(row.id)
+    expect(api.filteredIssues.value).toHaveLength(1)
+    for (const listIncomplete of [true, false]) {
+      vi.mocked(bdPollData).mockResolvedValueOnce({ openIssues: [{ ...makeIssue('x'), listIncomplete }], closedIssues: [], readyIssues: [] })
+      await api.fetchPollData()
+      expect(api.filteredIssues.value).toHaveLength(listIncomplete ? 1 : 0)
+    }
+    const { beginProjectSwitch, endProjectSwitch } = await import('~/composables/useIssues')
+    beginProjectSwitch()
+    expect(api.metadataConditions.value).toEqual([])
+    expect(api.metadataIndex.value.size).toBe(0)
+    await endProjectSwitch()
   })
 })
