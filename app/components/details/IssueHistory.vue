@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { ArrowRightLeft, MessageSquare, Pencil, Plus, RotateCw, Tag, UserCheck } from 'lucide-vue-next'
+import { ArrowRightLeft, ChevronRight, MessageSquare, Pencil, Plus, RotateCw, Tag, UserCheck } from 'lucide-vue-next'
 import type { Issue } from '~/types/issue'
 import type { useIssueHistory } from '~/composables/useIssueHistory'
 import { ownerLabels } from '~/utils/owners'
@@ -18,9 +18,25 @@ const incompleteVersions = computed(() => {
   const recorded = latest?.end === undefined ? latest?.name : undefined
   return state.assignments.partial || recorded !== current.value
 })
+const entries = computed(() => {
+  const day = new Intl.DateTimeFormat(locale.value, { dateStyle: 'long' })
+  const clock = new Intl.DateTimeFormat(locale.value, { timeStyle: 'medium', hourCycle: 'h23' })
+  let previousDay: string | undefined
+  return state.feed?.entries.map(entry => {
+    const date = entry.time === null ? t('history.unknown') : day.format(entry.time)
+    const heading = date === previousDay ? undefined : date
+    previousDay = date
+    return {
+      ...entry, heading,
+      clock: entry.time === null ? t('history.unknown') : clock.format(entry.time),
+      assignment: entry.changes.find(change => change.field === 'assignee'),
+    }
+  }) ?? []
+})
 const labels = computed(() => ownerLabels([
   current.value ?? '', ...state.assignments?.periods.map(p => p.name) ?? [],
-  ...state.feed?.entries.map(e => e.actor ?? '') ?? [],
+  ...entries.value.flatMap(({ actor, assignment }) =>
+    [actor, assignment?.before, assignment?.after].filter((name): name is string => typeof name === 'string')),
 ]))
 const date = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'medium' }))
 const when = (time: number | null) => time === null ? t('history.unknown') : date.value.format(time)
@@ -35,6 +51,9 @@ function display(value: unknown) {
   if (value === null || value === '') return t('history.cleared')
   return typeof value === 'string' ? value : JSON.stringify(value, null, 2)
 }
+function owner(value: unknown) {
+  return typeof value === 'string' && value ? labels.value.get(value) ?? value : display(value)
+}
 </script>
 
 <template>
@@ -47,14 +66,14 @@ function display(value: unknown) {
     >{{ $t(`history.${tab}`) }}</Button>
   </div>
   <section v-if="state.tab !== 'card'" :key="state.tab" class="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 text-xs text-foreground [overflow-wrap:anywhere]" :aria-label="$t(`history.${state.tab}`)">
-    <div class="flex flex-wrap justify-between gap-2 rounded border p-3">
+    <div class="flex flex-wrap justify-between gap-2 rounded border px-3 py-2">
       <div>
         <p class="text-foreground/85">{{ $t('history.current') }}</p>
         <CopyableId v-if="current" :value="current" :display-value="labels.get(current)" class="text-xs text-foreground!" />
         <span v-else>{{ $t('details.empty.unassigned') }}</span>
       </div>
-      <div v-if="state.assignments?.periods.length && !incompleteVersions" class="text-end">
-        <p>{{ $t('history.people', { count: state.assignments.unique }) }}</p>
+      <div v-if="state.assignments?.periods.length && !incompleteVersions" class="text-end text-signal-neutral">
+        <p class="font-semibold text-foreground">{{ $t('history.people', { count: state.assignments.unique }) }}</p>
         <p>{{ $t('history.periods', { count: state.assignments.periods.length }) }}</p>
       </div>
     </div>
@@ -72,37 +91,54 @@ function display(value: unknown) {
       </div>
     </template>
     <template v-if="state.feed">
-      <p v-if="state.feed.entries.length" class="text-foreground/85">{{ $t('history.order') }}</p>
-      <p v-else-if="!state.feed.partial && !state.errors.some(e => e.source !== 'versions')">{{ $t('history.empty') }}</p>
-      <article v-for="(entry, index) in state.feed.entries" :key="index" class="relative ms-2 space-y-1 border-s ps-5">
-        <span class="absolute -start-3 grid size-6 place-items-center rounded-full bg-muted">
-          <MessageSquare v-if="entry.type === 'comment'" class="size-3" />
-          <ArrowRightLeft v-else-if="entry.changes.some(c => c.field === 'assignee')" class="size-3" />
-          <RotateCw v-else-if="entry.type === 'lease_rearmed'" class="size-3" />
-          <UserCheck v-else-if="entry.type === 'claimed'" class="size-3" />
-          <Tag v-else-if="entry.type === 'label_added' || entry.type === 'label_removed' || entry.changes.some(c => c.field === 'labels')" class="size-3" />
-          <Plus v-else-if="entry.type === 'created'" class="size-3" />
-          <Pencil v-else class="size-3" />
-        </span>
-        <div class="flex flex-wrap justify-between gap-x-2">
-          <strong>{{ entry.changes.map(c => fieldName(c.field)).join(' · ') || eventName(entry.type) }}</strong>
-          <span class="text-foreground/85">{{ when(entry.time) }}</span>
+      <p v-if="!entries.length && !state.feed.partial && !state.errors.some(e => e.source !== 'versions')">{{ $t('history.empty') }}</p>
+      <template v-for="(entry, index) in entries" :key="index">
+        <div v-if="entry.heading" class="flex flex-wrap justify-between gap-x-3 text-[11px] text-signal-neutral">
+          <h3 class="font-medium">{{ entry.heading }}</h3>
+          <p v-if="index === 0">{{ $t('history.order') }}</p>
         </div>
-        <div class="flex flex-wrap items-center gap-1 text-foreground/85">
-          {{ $t('history.author') }}:
-          <CopyableId v-if="entry.actor" :value="entry.actor" :display-value="labels.get(entry.actor)" class="text-foreground!" />
-          <span v-else>{{ $t('history.unknown') }}</span>
-        </div>
-        <p v-if="entry.note" class="whitespace-pre-wrap">{{ entry.note }}</p>
-        <details v-if="entry.changes.length">
-          <summary class="cursor-pointer text-foreground underline underline-offset-2 focus-visible:ring-2">{{ $t('history.changes') }} · {{ entry.changes.length }}</summary>
-          <div v-for="change in entry.changes" :key="change.field" class="mt-2 rounded border">
-            <p v-if="change.field" class="px-2 py-1 font-semibold">{{ fieldName(change.field) }}</p>
-            <p class="whitespace-pre-wrap bg-red-500/10 p-2"><b>{{ $t('history.before') }}: </b>{{ display(change.before) }}</p>
-            <p class="whitespace-pre-wrap bg-emerald-500/10 p-2"><b>{{ $t('history.after') }}: </b>{{ display(change.after) }}</p>
+        <article class="relative ms-3 space-y-0.5 border-s ps-5">
+          <span class="absolute -start-3 grid size-6 place-items-center rounded-full"
+            :class="entry.assignment ? 'bg-signal-active/15 text-signal-active' : 'bg-muted text-signal-neutral'">
+            <MessageSquare v-if="entry.type === 'comment'" class="size-3" />
+            <ArrowRightLeft v-else-if="entry.assignment" class="size-3" />
+            <RotateCw v-else-if="entry.type === 'lease_rearmed'" class="size-3" />
+            <UserCheck v-else-if="entry.type === 'claimed'" class="size-3" />
+            <Tag v-else-if="entry.type === 'label_added' || entry.type === 'label_removed' || entry.changes.some(c => c.field === 'labels')" class="size-3" />
+            <Plus v-else-if="entry.type === 'created'" class="size-3" />
+            <Pencil v-else class="size-3" />
+          </span>
+          <div class="flex flex-wrap justify-between gap-x-2">
+            <strong class="font-semibold">{{ entry.changes.map(c => c.field === 'assignee' ? $t('history.assigneeChange') : fieldName(c.field)).join(' · ') || eventName(entry.type) }}</strong>
+            <span class="text-[11px] text-signal-neutral tabular-nums">{{ entry.clock }}</span>
           </div>
-        </details>
-      </article>
+          <div class="flex flex-wrap items-center gap-1 text-[11px] text-signal-neutral">
+            {{ $t('history.author') }}:
+            <CopyableId v-if="entry.actor" :value="entry.actor" :display-value="labels.get(entry.actor)" class="min-w-0 text-[11px]! text-signal-neutral!" />
+            <span v-else>{{ $t('history.unknown') }}</span>
+          </div>
+          <p v-if="entry.assignment" class="font-mono text-[11px] font-medium">
+            {{ owner(entry.assignment.before) }} → <span class="text-signal-active">{{ owner(entry.assignment.after) }}</span>
+          </p>
+          <p v-if="entry.note" class="whitespace-pre-wrap">{{ entry.note }}</p>
+          <details v-if="entry.changes.length" class="group">
+            <summary class="flex w-fit cursor-pointer items-center gap-1 text-signal-active focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+              <ChevronRight class="size-3 group-open:rotate-90" />
+              <span class="group-open:hidden">{{ $t('history.changes') }}<template v-if="entry.changes.length > 1"> · {{ entry.changes.length }}</template></span>
+              <span class="hidden group-open:inline">{{ $t('history.hideChanges') }}</span>
+            </summary>
+            <div v-for="change in entry.changes" :key="change.field" class="mt-1.5 overflow-hidden rounded border">
+              <p v-if="change.field && entry.changes.length > 1" class="px-2 py-1 font-semibold">{{ fieldName(change.field) }}</p>
+              <dl class="grid grid-cols-[auto_minmax(0,1fr)]">
+                <dt class="bg-signal-overdue/10 px-2 py-1.5 text-[11px] font-semibold text-signal-overdue">{{ $t('history.before') }}</dt>
+                <dd class="bg-signal-overdue/10 py-1.5 pe-2 whitespace-pre-wrap">{{ display(change.before) }}</dd>
+                <dt class="bg-signal-free/10 px-2 py-1.5 text-[11px] font-semibold text-signal-free">{{ $t('history.after') }}</dt>
+                <dd class="bg-signal-free/10 py-1.5 pe-2 whitespace-pre-wrap">{{ display(change.after) }}</dd>
+              </dl>
+            </div>
+          </details>
+        </article>
+      </template>
     </template>
   </section>
 </template>

@@ -4,9 +4,11 @@ import { useIssueTableLayout, useTablePreferences } from '~/composables/useIssue
 import { reloadProjectStorage } from '~/composables/useProjectStorage'
 import { hashPath } from '~/utils/hash'
 
+const viewportWidth = ref(1400)
+
 vi.mock('@vueuse/core', async (importOriginal) => ({
   ...await importOriginal<typeof import('@vueuse/core')>(),
-  useElementSize: () => ({ width: ref(1400) }),
+  useElementSize: () => ({ width: viewportWidth }),
 }))
 
 const columns = ['id', 'title', 'status'].map(id => ({ id, label: id, visible: true, sortable: true }))
@@ -25,6 +27,7 @@ function setup() {
 }
 
 beforeEach(() => {
+  viewportWidth.value = 1400
   const store = new Map<string, string>()
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => store.get(key) ?? null,
@@ -58,7 +61,7 @@ describe('resizing frozen columns', () => {
     el.scrollLeft = 150
     table.moveResize(pointer(620))
     expect(table.layout.value.sizes.title).toBe(1220)
-    expect(table.layout.value.frozen.title).toBe('126px')
+    expect(table.layout.value.frozen.title).toBe(`${table.layout.value.sizes.id}px`)
     table.endResize(pointer(620, 'pointerup'))
     expect(table.layout.value.frozen.title).toBeUndefined()
     expect(widths.value.title).toBe(1220)
@@ -109,11 +112,61 @@ describe('issue table display settings', () => {
     widths.value = { title: 1300, status: 600 }
     expect(table.layout.value.frozen).toEqual({ id: '0px' })
     widths.value = { title: 820, status: 600 }
-    expect(table.layout.value.frozen).toEqual({ id: '0px', title: '126px' })
+    expect(table.layout.value.frozen).toEqual({ id: '0px', title: `${table.layout.value.sizes.id}px` })
   })
 })
 
 describe('issue table sizing', () => {
+  it('reclaims padding before reducing the title and scrolls only past the minimum', () => {
+    const enabled = ref([...columns, { id: 'assignee', label: 'Assignee', visible: true, sortable: true }])
+    const multi = ref(false)
+    const table = scope.run(() => useIssueTableLayout(enabled, multi))!
+    viewportWidth.value = 676
+    expect(table.layout.value.sizes).toEqual({ id: 126, title: 280, status: 126, assignee: 144 })
+    viewportWidth.value = 660
+    expect(table.layout.value.cellPadding).toBe(6)
+    expect(table.layout.value.sizes.title).toBe(276)
+    viewportWidth.value = 632
+    expect(table.layout.value.cellPadding).toBe(4)
+    expect(table.layout.value.total).toBe(632)
+    expect(table.layout.value.sizes).toEqual({ id: 118, title: 260, status: 118, assignee: 136 })
+    multi.value = true
+    expect(table.layout.value.sizes.title).toBe(220)
+    viewportWidth.value = 340
+    expect(table.layout.value.sizes.title).toBe(160)
+    expect(table.layout.value.total).toBeGreaterThan(340)
+    expect(table.displayColumns.value.map(c => c.id)).toEqual(['id', 'title', 'status', 'assignee'])
+    expect(useTablePreferences().widths.value).toEqual({})
+    viewportWidth.value = 900
+    expect(table.layout.value.total).toBe(900)
+    expect(table.layout.value.cellPadding).toBe(8)
+  })
+
+  it('reserves a wide saved assignee when calculating compact padding', () => {
+    const enabled = ref([...columns, { id: 'assignee', label: 'Assignee', visible: true, sortable: true }])
+    const table = scope.run(() => useIssueTableLayout(enabled, ref(false)))!
+    viewportWidth.value = 700
+    useTablePreferences().widths.value = { assignee: 304 }
+    expect(table.layout.value.sizes).toEqual({ id: 118, title: 160, status: 118, assignee: 304 })
+    expect(table.layout.value.total).toBe(700)
+  })
+
+  it('reserves manual widths on either side of the title and never squeezes a saved title', () => {
+    const table = setup()
+    const { widths } = useTablePreferences()
+    viewportWidth.value = 500
+    widths.value = { id: 150, status: 160 }
+    expect(table.layout.value.sizes).toEqual({ id: 150, title: 190, status: 160 })
+    table.startResize(pointer(200), 'status')
+    table.moveResize(pointer(230))
+    expect(table.layout.value.sizes.title).toBe(190)
+    table.endResize(pointer(230, 'pointerup'))
+    expect(table.layout.value.sizes).toEqual({ id: 150, title: 160, status: 190 })
+    widths.value = { ...widths.value, title: 280 }
+    expect(table.layout.value.total).toBe(620)
+    expect(table.layout.value.sizes).toEqual(widths.value)
+  })
+
   it('keeps the right divider under the pointer in a wide viewport and accounts for scrolling', () => {
     const multi = ref(false)
     const table = scope.run(() => useIssueTableLayout(ref(columns), multi))!

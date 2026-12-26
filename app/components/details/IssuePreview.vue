@@ -4,7 +4,8 @@ import type { DateControls } from '~/composables/useIssueDates'
 import IssueGates from './IssueGates.vue'
 import type { GateControls } from '~/composables/useGates'
 import { isSystemIssueType } from '~/types/issue'
-import { claimTime, leaseState } from '~/utils/owners'
+import { localDate } from '~/utils/issue-dates'
+import { leaseState } from '~/utils/owners'
 import { useOwnerDisplay } from '~/composables/useOwnerDisplay'
 import { Copy, GitMerge, ImageIcon, FileText, Plus, X } from 'lucide-vue-next'
 import type { Issue } from '~/types/issue'
@@ -37,12 +38,9 @@ const props = defineProps<{
 
 const { now } = useOwnerDisplay()
 const lease = computed(() => leaseState(props.issue, now.value))
-const claimDate = (value?: string | null) => {
-  const time = claimTime(value)
-  return time === null ? t('owners.unknown') : new Date(time).toLocaleString(locale.value, {
-    year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'short',
-  })
-}
+const claimLabel = computed(() => lease.value === 'expired' ? 'dates.claimExpired' : 'dates.claimExpires')
+const heartbeat = computed(() => localDate(props.issue.heartbeatAt, locale.value, now.value, t))
+const claim = computed(() => localDate(props.issue.leaseExpiresAt, locale.value, now.value, t))
 const copyResult = ref('')
 let copyRequest = 0
 watch(() => [props.issue.id, props.issue.assignee], () => {
@@ -71,20 +69,26 @@ const attachedMarkdown = ref<AttachmentFile[]>([])
 const attachmentError = ref('')
 
 // Ignore responses for an issue that is no longer being previewed.
-watch(() => props.issue, async (issue, _, onCleanup) => {
+watch(() => props.issue, async (issue, previous, onCleanup) => {
   let stale = false
   onCleanup(() => { stale = true })
-  attachmentError.value = ''
-  attachedImages.value = []
-  attachedMarkdown.value = []
+  // Keep the card height stable while re-reading files for the same issue.
+  if (!issue?.id || issue.id !== previous?.id) {
+    attachmentError.value = ''
+    attachedImages.value = []
+    attachedMarkdown.value = []
+  }
   if (!issue?.id) return
   try {
     const result = await listAttachments(issue.id)
     if (stale) return
+    attachmentError.value = ''
     attachedImages.value = result.images
     attachedMarkdown.value = result.markdown
   } catch (error) {
     if (stale) return
+    attachedImages.value = []
+    attachedMarkdown.value = []
     const conflict = attachmentFolderConflict(error)
     attachmentError.value = conflict
       ? t('notifications.issue.attachmentConflict', conflict)
@@ -660,8 +664,22 @@ const formatEstimate = (minutes: number) => {
             <p v-else>{{ $t('details.empty.unassigned') }}</p>
             <p v-if="holder && holder === issue.assignee" class="flex items-center gap-1 text-signal-active"><GitMerge class="size-3.5 shrink-0" aria-hidden="true" />{{ $t('owners.holds') }}</p>
             <dl v-if="issue.assignee || issue.heartbeatAt || issue.leaseExpiresAt" class="mt-2 grid grid-cols-2 gap-3">
-              <div><dt class="text-foreground">{{ $t('owners.heartbeat') }}</dt><dd>{{ claimDate(issue.heartbeatAt) }}</dd></div>
-              <div><dt class="text-foreground">{{ $t('owners.claim') }}</dt><dd :class="{ 'text-signal-attention': lease === 'expired' }">{{ $t(`owners.${lease}`, { time: claimDate(issue.leaseExpiresAt) }) }}</dd></div>
+              <div>
+                <dt class="text-foreground">{{ $t('owners.heartbeat') }}</dt>
+                <dd>
+                  <time v-if="heartbeat" :title="heartbeat.full" :aria-label="heartbeat.full">{{ heartbeat.short }}</time>
+                  <template v-else>{{ $t('owners.unknown') }}</template>
+                </dd>
+              </div>
+              <div>
+                <dt class="text-foreground">{{ $t('owners.claim') }}</dt>
+                <dd :class="{ 'text-signal-attention': lease === 'expired' }">
+                  <time v-if="claim" :title="claim.full" :aria-label="$t(claimLabel, { time: claim.full })">
+                    {{ $t(claimLabel, { time: claim.short }) }}
+                  </time>
+                  <template v-else>{{ $t('owners.unknown') }}</template>
+                </dd>
+              </div>
             </dl>
           </div>
 

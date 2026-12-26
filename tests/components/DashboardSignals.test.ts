@@ -32,6 +32,8 @@ it('separates free, held and unavailable slots and preserves owner and overdue a
     app.use(createI18n({ legacy: false, locale: 'ru', messages: { en, ru } }))
     app.mount(root)
     const zero = [...root.querySelectorAll<HTMLElement>('.text-lg')].find(el => el.textContent === '0')!
+    expect(zero.style.color).toBe('var(--signal-neutral)')
+    expect(root.querySelector<HTMLElement>('.text-lg')?.style.color).toBe('var(--signal-attention)')
     expect(zero.previousElementSibling?.classList.contains('text-signal-neutral')).toBe(true)
     expect(getComputedStyle(zero.previousElementSibling!).opacity).not.toBe('0.5')
     expect(root.querySelector('.text-signal-free')?.textContent).toContain(ru.owners.free)

@@ -20,43 +20,14 @@ defineEmits<{
 const { currentTheme } = useTheme()
 const isNeon = computed(() => currentTheme.value.id === 'neon')
 const indicator = computed(() => props.value === 0 || props.value === null ? undefined : props.color)
-
-// Parse a CSS color string to extract RGB for rgba()
-const parseColorToRgb = (color: string): string | null => {
-  // Handle var(--xxx) by reading computed style
-  if (color.startsWith('var(')) {
-    if (!import.meta.client) return null
-    const varName = color.slice(4, -1).trim()
-    const resolved = getComputedStyle(document.documentElement).getPropertyValue(varName).trim()
-    if (resolved) return parseColorToRgb(resolved)
-    return null
-  }
-  // Handle #hex
-  if (color.startsWith('#')) {
-    const hex = color.slice(1)
-    const r = parseInt(hex.slice(0, 2), 16)
-    const g = parseInt(hex.slice(2, 4), 16)
-    const b = parseInt(hex.slice(4, 6), 16)
-    return `${r}, ${g}, ${b}`
-  }
-  return null
-}
-
+const numberColor = computed(() => indicator.value ?? (props.value === 0 ? 'var(--signal-neutral)' : undefined))
 const neonStyle = computed(() => {
-  if (!isNeon.value) return {}
-  const rgb = indicator.value ? parseColorToRgb(indicator.value) : '224, 224, 232' // foreground neutral
-  if (!rgb) return {}
+  const color = indicator.value ?? 'var(--signal-neutral)'
   return {
-    background: `rgba(${rgb}, 0.08)`,
-    borderColor: `rgba(${rgb}, 0.25)`,
-    boxShadow: `inset 0 0 14px rgba(${rgb}, 0.06)`,
+    background: `color-mix(in srgb, ${color} 8%, transparent)`,
+    borderColor: `color-mix(in srgb, ${color} 25%, transparent)`,
+    boxShadow: `inset 0 0 14px color-mix(in srgb, ${color} 6%, transparent)`,
   }
-})
-
-const neonTitleStyle = computed(() => {
-  if (!isNeon.value) return {}
-  if (indicator.value) return { color: indicator.value, opacity: 0.6 }
-  return {}
 })
 </script>
 
@@ -72,17 +43,15 @@ const neonTitleStyle = computed(() => {
             : 'bg-secondary/30 border border-border/50 hover:bg-secondary/50'
         ]"
         :style="isNeon ? neonStyle : {}"
-        :disabled="value === null"
+        :aria-pressed="active" :disabled="value === null"
         @click="$emit('click')"
       >
         <div
-          class="text-[9px] uppercase tracking-wide mb-0.5 whitespace-nowrap"
-          :class="isNeon && indicator ? '' : 'text-signal-neutral'"
-          :style="neonTitleStyle"
+          class="mb-0.5 whitespace-nowrap text-[10px] uppercase tracking-wide text-signal-neutral"
         >
           {{ title }}
         </div>
-        <div class="text-lg font-bold" :style="{ color: indicator ?? (value === 0 ? 'var(--signal-neutral)' : undefined) }">
+        <div class="text-lg font-bold" :style="{ color: numberColor }">
           {{ value ?? '—' }}
         </div>
       </button>
@@ -99,17 +68,15 @@ const neonTitleStyle = computed(() => {
         : 'bg-secondary/30 border border-border/50 hover:bg-secondary/50'
     ]"
     :style="isNeon ? neonStyle : {}"
-    :disabled="value === null"
+    :aria-pressed="active" :disabled="value === null"
     @click="$emit('click')"
   >
     <div
-      class="text-[9px] uppercase tracking-wide mb-0.5 whitespace-nowrap"
-      :class="isNeon && indicator ? '' : 'text-signal-neutral'"
-      :style="neonTitleStyle"
+      class="mb-0.5 whitespace-nowrap text-[10px] uppercase tracking-wide text-signal-neutral"
     >
       {{ title }}
     </div>
-    <div class="text-lg font-bold" :style="{ color: indicator ?? (value === 0 ? 'var(--signal-neutral)' : undefined) }">
+    <div class="text-lg font-bold" :style="{ color: numberColor }">
       {{ value ?? '—' }}
     </div>
   </button>

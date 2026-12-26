@@ -252,7 +252,7 @@ const useHierarchicalDisplay = computed(() => {
   return props.groupedIssues && props.groupedIssues.length > 0
 })
 
-const isSelected = (id: string) => props.selectedIds?.includes(id) ?? false
+const isSelected = (id: string) => props.multiSelectMode ? props.selectedIds?.includes(id) ?? false : props.selectedId === id
 const isNewlyAdded = (id: string) => props.newlyAddedIds?.has(id) ?? false
 
 const toggleSelect = (id: string) => {
@@ -402,7 +402,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
 </script>
 
 <template>
-  <div ref="viewport" :data-density="density" class="issue-grid h-full rounded border border-border overflow-auto outline-none" tabindex="0" @keydown="handleKeydown" @click.self="$emit('deselect')">
+  <div ref="viewport" :data-density="density" :style="{ '--cell-padding': layout.cellPadding + 'px' }" class="issue-grid h-full rounded border border-border overflow-auto outline-none" tabindex="0" @keydown="handleKeydown" @click.self="$emit('deselect')">
     <Table class="table-fixed" :style="{ width: layout.total + 'px' }" @click.self="$emit('deselect')">
       <colgroup>
         <col v-if="multiSelectMode" style="width: 40px">
@@ -435,7 +435,6 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
             class="relative font-medium"
             :class="[
               { 'cursor-pointer select-none hover:bg-secondary/50': col.sortable },
-              col.id === 'id' ? 'pl-7' : '',
               col.id === 'pinned' ? '!px-1 text-center' : ''
             ]"
             @click="col.sortable && toggleSort(col.id)"
@@ -531,16 +530,13 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
             <!-- Epic row with expand/collapse -->
             <template v-if="group.epic">
               <TableRow
-                :data-issue-id="group.epic.id"
+                :data-issue-id="group.epic.id" :aria-selected="isSelected(group.epic.id)"
                 class="cursor-pointer bg-muted/40"
                 :class="[
-                  multiSelectMode
-                    ? (isSelected(group.epic.id) ? 'bg-accent/50 hover:bg-accent/70' : 'hover:bg-muted/50')
-                    : (selectedId === group.epic.id ? 'bg-accent/50 hover:bg-accent/70' : 'hover:bg-muted/50'),
                   group.childCount > 0 ? ['border-l-4', 'border-r-4', getEpicBorderColors(groupIndex).left, getEpicBorderColors(groupIndex).right] : '',
                   hasProgressRow(group) ? 'border-b-0' : '',
                   isNewlyAdded(group.epic.id) ? 'issue-highlight-new' : '',
-                  isFocused(group.epic.id) ? 'bg-primary/10 ring-1 ring-inset ring-primary/40' : ''
+                  isFocused(group.epic.id) ? 'bg-primary/10 ring-1 ring-inset ring-primary/40 [--selection-focus:4px]' : ''
                 ]"
                 @click="setFocused(group.epic.id); multiSelectMode ? toggleSelect(group.epic.id) : $emit('select', group.epic)"
                 @dblclick="!multiSelectMode && $emit('edit', group.epic)"
@@ -734,16 +730,13 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                 <TableRow
                   v-for="child in group.children"
                   :key="child.id"
-                  :data-issue-id="child.id"
+                  :data-issue-id="child.id" :aria-selected="isSelected(child.id)"
                   class="cursor-pointer border-l-4 border-r-4"
                   :class="[
                     getEpicBorderColors(groupIndex).left,
                     getEpicBorderColors(groupIndex).right,
-                    multiSelectMode
-                      ? (isSelected(child.id) ? 'bg-accent/50 hover:bg-accent/70' : 'hover:bg-muted/50')
-                      : (selectedId === child.id ? 'bg-accent/50 hover:bg-accent/70' : 'hover:bg-muted/50'),
                     isNewlyAdded(child.id) ? 'issue-highlight-new' : '',
-                    isFocused(child.id) ? 'bg-primary/10 ring-1 ring-inset ring-primary/40' : ''
+                    isFocused(child.id) ? 'bg-primary/10 ring-1 ring-inset ring-primary/40 [--selection-focus:4px]' : ''
                   ]"
                   @click="setFocused(child.id); multiSelectMode ? toggleSelect(child.id) : $emit('select', child)"
                   @dblclick="!multiSelectMode && $emit('edit', child)"
@@ -849,14 +842,11 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
               <TableRow
                 v-for="issue in group.children"
                 :key="issue.id"
-                :data-issue-id="issue.id"
+                :data-issue-id="issue.id" :aria-selected="isSelected(issue.id)"
                 class="cursor-pointer"
                 :class="[
-                  multiSelectMode
-                    ? (isSelected(issue.id) ? 'bg-accent/50 hover:bg-accent/70' : 'hover:bg-muted/50')
-                    : (selectedId === issue.id ? 'bg-accent/50 hover:bg-accent/70' : 'hover:bg-muted/50'),
                   isNewlyAdded(issue.id) ? 'issue-highlight-new' : '',
-                  isFocused(issue.id) ? 'bg-primary/10 ring-1 ring-inset ring-primary/40' : ''
+                  isFocused(issue.id) ? 'bg-primary/10 ring-1 ring-inset ring-primary/40 [--selection-focus:4px]' : ''
                 ]"
                 @click="setFocused(issue.id); multiSelectMode ? toggleSelect(issue.id) : $emit('select', issue)"
                 @dblclick="!multiSelectMode && $emit('edit', issue)"
@@ -963,14 +953,11 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
           <TableRow
             v-for="issue in sortedIssues"
             :key="issue.id"
-            :data-issue-id="issue.id"
+            :data-issue-id="issue.id" :aria-selected="isSelected(issue.id)"
             class="cursor-pointer"
             :class="[
-              multiSelectMode
-                ? (isSelected(issue.id) ? 'bg-accent/50 hover:bg-accent/70' : 'hover:bg-muted/50')
-                : (selectedId === issue.id ? 'bg-accent/50 hover:bg-accent/70' : 'hover:bg-muted/50'),
               isNewlyAdded(issue.id) ? 'issue-highlight-new' : '',
-              isFocused(issue.id) ? 'bg-primary/10 ring-1 ring-inset ring-primary/40' : ''
+              isFocused(issue.id) ? 'bg-primary/10 ring-1 ring-inset ring-primary/40 [--selection-focus:4px]' : ''
             ]"
             @click="setFocused(issue.id); multiSelectMode ? toggleSelect(issue.id) : $emit('select', issue)"
             @dblclick="!multiSelectMode && $emit('edit', issue)"
@@ -1084,6 +1071,31 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
 </template>
 
 <style scoped>
+.issue-grid :deep([data-column]) {
+  padding-inline: var(--cell-padding);
+}
+.issue-grid :deep(th[data-column="id"]) {
+  padding-left: calc(1.25rem + var(--cell-padding));
+}
+
+/* Paint cells rather than the row so hover, focus and sticky columns share one selection. */
+.issue-grid :deep(tr[aria-selected="true"] > td) {
+  --selection-edge: var(--signal-active);
+  background-color: color-mix(in srgb, var(--background), #1684ef 25%);
+  box-shadow: inset 0 1px var(--selection-edge), inset 0 -1px var(--selection-edge),
+    inset var(--selection-left, 0px) 0 var(--selection-edge), inset var(--selection-right, 0px) 0 var(--selection-edge);
+}
+.issue-grid :deep(tr[aria-selected="true"] > td:first-child) {
+  --selection-left: var(--selection-focus, 2px);
+}
+.issue-grid :deep(tr[aria-selected="true"] > td:last-child) {
+  --selection-right: -1px;
+}
+.issue-grid :deep(tr[aria-selected="true"] > td[data-frozen]::before),
+.issue-grid :deep(tr[aria-selected="true"] > td[data-frozen]::after) {
+  content: none;
+}
+
 .issue-grid[data-density="compact"] :deep(tr[data-issue-id] > td) {
   padding-block: 0.125rem !important;
 }

@@ -8,6 +8,10 @@
 
 ### Fixed
 
+- Opening another issue now starts at the top of its card, while refreshing the same issue preserves the scroll position.
+- Made empty gates and dates more compact, grouped history by day and highlighted assignee changes.
+- Improved dashboard contrast, selected rows and table sizing without hiding columns or overriding saved widths.
+
 - Restored icons and visual hierarchy for deadlines, deferrals, gates, Merge Slot, assignees and history events.
 - Made slot availability, overdue work and gates awaiting human approval easier to distinguish without pulsing or highlighting zero counts.
 

@@ -16,11 +16,38 @@ export function offsetTimestamp(input: string | Date) {
   return `${localInput(date)}:${pad(date.getSeconds())}${east < 0 ? '-' : '+'}${pad(Math.floor(Math.abs(east) / 60))}:${pad(Math.abs(east) % 60)}`
 }
 
-export function localDate(value: string | null | undefined, locale: string) {
+/** Compact local calendar label and the exact local instant for hover and assistive text. */
+export function localDate(value: string | null | undefined, locale: string, now: number, t: (key: string) => string) {
   const time = instant(value)
-  return time === null ? null : new Date(time).toLocaleString(locale, {
-    day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short',
-  })
+  if (time === null) return null
+  const date = new Date(time)
+  const today = new Date(now)
+  const tomorrow = new Date(now)
+  tomorrow.setDate(today.getDate() + 1)
+  const day = date.toDateString() === today.toDateString() ? t('dates.today')
+    : date.toDateString() === tomorrow.toDateString() ? t('dates.tomorrow')
+    : date.toLocaleDateString(locale, {
+      day: 'numeric', month: 'short', year: date.getFullYear() === today.getFullYear() ? undefined : 'numeric',
+    })
+  return {
+    short: `${day}, ${pad(date.getHours())}:${pad(date.getMinutes())}`,
+    full: date.toLocaleString(locale, {
+      day: 'numeric', month: 'long', year: 'numeric', hourCycle: 'h23',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'shortOffset',
+    }),
+  }
+}
+
+/** Use the system zone and its current offset, including fractional hours and DST. */
+export function localZone(now: number) {
+  const formatter = new Intl.DateTimeFormat('en', { timeZoneName: 'short' })
+  const zone = formatter.resolvedOptions().timeZone
+  const short = formatter.formatToParts(now).find(part => part.type === 'timeZoneName')?.value
+  const name = zone === 'Asia/Yekaterinburg' ? 'YEKT' : short && !short.startsWith('GMT') ? short : zone
+  const east = -new Date(now).getTimezoneOffset()
+  const minutes = Math.abs(east) % 60
+  const offset = `UTC${east < 0 ? '-' : '+'}${Math.floor(Math.abs(east) / 60)}${minutes ? ':' + pad(minutes) : ''}`
+  return name === 'UTC' ? 'UTC' : `${name} · ${offset}`
 }
 
 export function isOverdue(row: Pick<Issue, 'status' | 'dueAt'>, now: number) {

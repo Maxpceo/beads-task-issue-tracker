@@ -74,13 +74,13 @@ const isReadyCollapsed = useProjectStorage('readyCollapsed', true)
     <!-- KPI cards (hidden in desktop scrollable section where KPIs are in the fixed section) -->
     <TooltipProvider v-if="!hideKpis">
       <div :class="['flex flex-wrap p-0.5 -m-0.5', kpiGridCols === 5 ? 'gap-1.5' : 'gap-3']">
-        <KpiCard :title="t('dashboard.kpi.workflow')" :value="stats.workflow" color="var(--color-status-deferred)" :active="activeKpiFilter === 'workflow'" :tooltip="t('dashboard.kpi.tooltip.workflow')" @click="emit('kpi-click', 'workflow')" />
-        <KpiCard :title="t('dashboard.kpi.ready')" :value="stats.ready" color="var(--color-status-open)" :active="activeKpiFilter === 'ready'" :tooltip="t('dashboard.kpi.tooltip.ready')" @click="emit('kpi-click', 'ready')" />
-        <KpiCard :title="t('dashboard.kpi.inProgress')" :value="stats.inProgress" color="var(--color-status-in-progress)" :active="activeKpiFilter === 'in_progress'" :tooltip="t('dashboard.kpi.tooltip.inProgress')" @click="emit('kpi-click', 'in_progress')" />
-        <KpiCard :title="t('dashboard.kpi.inReview')" :value="stats.inReview" color="var(--color-status-inreview)" :active="activeKpiFilter === 'in_review'" :tooltip="t('dashboard.kpi.tooltip.inReview')" @click="emit('kpi-click', 'in_review')" />
-        <KpiCard :title="t('dashboard.kpi.blocked')" :value="stats.blocked" color="var(--color-status-blocked)" :active="activeKpiFilter === 'blocked'" :tooltip="t('dashboard.kpi.tooltip.blocked')" @click="emit('kpi-click', 'blocked')" />
-        <KpiCard :title="t('dashboard.kpi.deferred')" :value="stats.deferred" color="var(--color-status-deferred)" :active="activeKpiFilter === 'deferred'" :tooltip="t('dashboard.kpi.tooltip.deferred')" @click="emit('kpi-click', 'deferred')" />
-        <KpiCard :title="t('dashboard.kpi.done')" :value="stats.closed" color="var(--color-status-closed)" :active="activeKpiFilter === 'done'" :tooltip="t('dashboard.kpi.tooltip.done')" @click="emit('kpi-click', 'done')" />
+        <KpiCard :title="t('dashboard.kpi.workflow')" :value="stats.workflow" color="var(--signal-attention)" :active="activeKpiFilter === 'workflow'" :tooltip="t('dashboard.kpi.tooltip.workflow')" @click="emit('kpi-click', 'workflow')" />
+        <KpiCard :title="t('dashboard.kpi.ready')" :value="stats.ready" color="var(--signal-active)" :active="activeKpiFilter === 'ready'" :tooltip="t('dashboard.kpi.tooltip.ready')" @click="emit('kpi-click', 'ready')" />
+        <KpiCard :title="t('dashboard.kpi.inProgress')" :value="stats.inProgress" color="var(--signal-free)" :active="activeKpiFilter === 'in_progress'" :tooltip="t('dashboard.kpi.tooltip.inProgress')" @click="emit('kpi-click', 'in_progress')" />
+        <KpiCard :title="t('dashboard.kpi.inReview')" :value="stats.inReview" color="var(--signal-return)" :active="activeKpiFilter === 'in_review'" :tooltip="t('dashboard.kpi.tooltip.inReview')" @click="emit('kpi-click', 'in_review')" />
+        <KpiCard :title="t('dashboard.kpi.blocked')" :value="stats.blocked" color="var(--signal-overdue)" :active="activeKpiFilter === 'blocked'" :tooltip="t('dashboard.kpi.tooltip.blocked')" @click="emit('kpi-click', 'blocked')" />
+        <KpiCard :title="t('dashboard.kpi.deferred')" :value="stats.deferred" color="var(--signal-attention)" :active="activeKpiFilter === 'deferred'" :tooltip="t('dashboard.kpi.tooltip.deferred')" @click="emit('kpi-click', 'deferred')" />
+        <KpiCard :title="t('dashboard.kpi.done')" :value="stats.closed" color="var(--signal-neutral)" :active="activeKpiFilter === 'done'" :tooltip="t('dashboard.kpi.tooltip.done')" @click="emit('kpi-click', 'done')" />
         <KpiCard :title="t('dashboard.kpi.all')" :value="stats.total" :active="activeKpiFilter === 'total'" :tooltip="t('dashboard.kpi.tooltip.all')" @click="emit('kpi-click', 'total')" />
       </div>
     </TooltipProvider>

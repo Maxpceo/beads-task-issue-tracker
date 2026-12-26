@@ -76,8 +76,39 @@ it.each(['flat', 'collapsed', 'expanded'])('marks retained waits in the %s table
     await nextTick()
     expect(root.textContent).not.toContain('Unverified')
     expect(root.textContent).not.toContain('other-1')
-    expect(card.textContent).toContain(`Open: ${gates.length} of ${gates.length}`)
+    if (gates.length) {
+      expect(card.textContent).toContain('Open: 1 of 1')
+    } else {
+      expect(card.textContent).not.toContain('Open: 0 of 0')
+      expect(card.textContent).not.toContain(en.gates.scope)
+      expect(card.querySelector('[aria-haspopup="menu"]')).not.toBeNull()
+    }
     expect(card.querySelectorAll('article')).toHaveLength(gates.length)
     expect(table.textContent?.includes('other-2')).toBe(Boolean(gates.length))
   }
+})
+
+it('only collapses confirmed empty gates, keeping results and errors outside the menu', async () => {
+  for (const [name, value] of Object.entries({ computed, useI18n, watchEffect })) vi.stubGlobal(name, value)
+  const issue = ref<Issue>({ id: 'm', type: 'task', title: 'T', status: 'open', priority: 'p2',
+    dueAt: null, description: '', labels: [], comments: [], createdAt: '', updatedAt: '' })
+  const controls: GateControls = {
+    state: { busy: false, adding: false, kind: 'human', value: '', decision: null, reason: '', check: null, error: 'failed', result: 'checked' },
+    act: vi.fn(), cancel: vi.fn(),
+  }
+  const root = document.createElement('div')
+  document.body.appendChild(document.createElement('div')).id = 'zoomable-content'
+  app = createApp(() => h(IssueGates, { issue: issue.value, controls }))
+  app.use(createI18n({ legacy: false, locale: 'en', messages: { en, ru } }))
+  app.mount(root)
+  expect(root.textContent).toContain(en.gates.noData)
+  issue.value = { ...issue.value, gates: [], gatesStale: true }
+  await nextTick()
+  expect(root.textContent).toContain(en.gates.noData)
+  issue.value.gatesStale = false
+  await nextTick()
+  expect(root.querySelector('[aria-haspopup="menu"]')?.getAttribute('aria-label')).toBeTruthy()
+  expect(root.textContent).toContain(en.gates.add)
+  expect(root.querySelector('[role=alert]')?.textContent).toBe('failed')
+  expect(root.querySelector('[role=status]')?.textContent).toBe('checked')
 })
