@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { AlarmClock, CalendarClock, ClockAlert } from 'lucide-vue-next'
 import { Button } from '~/components/ui/button'
 import { Input } from '~/components/ui/input'
 import { useOwnerDisplay } from '~/composables/useOwnerDisplay'
@@ -10,6 +11,8 @@ const props = defineProps<{ issue: Issue; controls: DateControls; readonly?: boo
 const { state, cancel, edit, quickPick, submit, save } = props.controls
 const { locale, t } = useI18n()
 const { now } = useOwnerDisplay()
+const overdue = computed(() => isOverdue(props.issue, now.value))
+const deferred = computed(() => props.issue.status === 'deferred' || Boolean(props.issue.deferUntil))
 const warnings = computed(() => state.pending && dateWarnings(props.issue, state.pending))
 const fields = ['due', 'defer'] as const
 const values = computed(() => ({
@@ -21,16 +24,26 @@ const values = computed(() => ({
 
 <template>
   <section class="space-y-2 text-xs [overflow-wrap:anywhere]" :aria-label="$t('dates.title')">
-    <h4 class="font-semibold uppercase text-muted-foreground">{{ $t('dates.title') }} · {{ Intl.DateTimeFormat().resolvedOptions().timeZone }}</h4>
+    <div class="flex flex-wrap justify-between gap-1 text-signal-neutral">
+      <h4 class="font-semibold uppercase tracking-wide">{{ $t('dates.title') }}</h4>
+      <span>{{ Intl.DateTimeFormat().resolvedOptions().timeZone }}</span>
+    </div>
     <div class="divide-y rounded border">
-      <div v-for="field in fields" :key="field" class="flex flex-wrap items-center justify-between gap-1 p-2">
-        <div>
-          <span class="block text-muted-foreground">{{ $t(`dates.${field}`) }}</span>
-          <strong v-if="field === 'due' && isOverdue(issue, now)" class="text-destructive">{{ $t('dates.overdue') }} · </strong>
-          {{ values[field] ?? $t('dates.unavailable') }}
+      <div v-for="field in fields" :key="field" class="flex flex-wrap items-center gap-2 px-3 py-2"
+        :class="field === 'due' ? { 'bg-signal-overdue/10 text-signal-overdue': overdue } : { 'bg-signal-return/10 text-signal-return': deferred }">
+        <div class="flex min-w-0 flex-1 basis-32 items-center gap-2.5">
+          <component :is="field === 'defer' ? AlarmClock : overdue ? ClockAlert : CalendarClock"
+            class="size-4 shrink-0" :class="{ 'text-signal-neutral': field === 'due' ? !overdue : !deferred }" aria-hidden="true" />
+          <div>
+            <span class="block text-signal-neutral">{{ $t(`dates.${field}`) }}</span>
+            <strong class="font-semibold">
+              <span v-if="field === 'due' && overdue">{{ $t('dates.overdue') }} · </span>
+              {{ values[field] ?? $t('dates.unavailable') }}
+            </strong>
+          </div>
         </div>
         <template v-if="!readonly && !state.field && !state.pending && values.due && values.defer">
-          <Button size="sm" variant="outline" :disabled="state.busy" @click="edit(field)">{{ $t(field === 'due' ? 'dates.changeDue' : 'dates.changeDefer') }}</Button>
+          <Button size="sm" variant="outline" class="text-foreground" :disabled="state.busy" @click="edit(field)">{{ $t(field === 'due' ? 'dates.changeDue' : 'dates.changeDefer') }}</Button>
           <Button v-if="field === 'defer' && issue.status === 'deferred'" size="sm" :disabled="state.busy" @click="submit({ kind: 'undefer' })">{{ $t('dates.return') }}</Button>
         </template>
       </div>

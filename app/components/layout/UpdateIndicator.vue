@@ -24,7 +24,7 @@ const handleClick = () => {
     <!-- Update available badge -->
     <span
       v-if="updateInfo?.hasUpdate"
-      class="w-2 h-2 rounded-full bg-green-500 animate-pulse"
+      class="w-2 h-2 rounded-full bg-green-500"
     />
   </button>
 </template>

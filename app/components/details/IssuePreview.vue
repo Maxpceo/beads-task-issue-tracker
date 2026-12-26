@@ -6,7 +6,7 @@ import type { GateControls } from '~/composables/useGates'
 import { isSystemIssueType } from '~/types/issue'
 import { claimTime, leaseState } from '~/utils/owners'
 import { useOwnerDisplay } from '~/composables/useOwnerDisplay'
-import { Copy, ImageIcon, FileText, Plus, X } from 'lucide-vue-next'
+import { Copy, GitMerge, ImageIcon, FileText, Plus, X } from 'lucide-vue-next'
 import type { Issue } from '~/types/issue'
 import { Badge } from '~/components/ui/badge'
 import { Button } from '~/components/ui/button'
@@ -658,10 +658,10 @@ const formatEstimate = (minutes: number) => {
               <span role="status">{{ copyResult }}</span>
             </div>
             <p v-else>{{ $t('details.empty.unassigned') }}</p>
-            <p v-if="holder && holder === issue.assignee" class="text-foreground">{{ $t('owners.holds') }}</p>
+            <p v-if="holder && holder === issue.assignee" class="flex items-center gap-1 text-signal-active"><GitMerge class="size-3.5 shrink-0" aria-hidden="true" />{{ $t('owners.holds') }}</p>
             <dl v-if="issue.assignee || issue.heartbeatAt || issue.leaseExpiresAt" class="mt-2 grid grid-cols-2 gap-3">
               <div><dt class="text-foreground">{{ $t('owners.heartbeat') }}</dt><dd>{{ claimDate(issue.heartbeatAt) }}</dd></div>
-              <div><dt class="text-foreground">{{ $t('owners.claim') }}</dt><dd :class="{ 'text-amber-800 dark:text-amber-400': lease === 'expired' }">{{ $t(`owners.${lease}`, { time: claimDate(issue.leaseExpiresAt) }) }}</dd></div>
+              <div><dt class="text-foreground">{{ $t('owners.claim') }}</dt><dd :class="{ 'text-signal-attention': lease === 'expired' }">{{ $t(`owners.${lease}`, { time: claimDate(issue.leaseExpiresAt) }) }}</dd></div>
             </dl>
           </div>
 

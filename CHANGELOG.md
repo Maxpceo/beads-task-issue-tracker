@@ -8,6 +8,9 @@
 
 ### Fixed
 
+- Restored icons and visual hierarchy for deadlines, deferrals, gates, Merge Slot, assignees and history events.
+- Made slot availability, overdue work and gates awaiting human approval easier to distinguish without pulsing or highlighting zero counts.
+
 - The Assignees panel no longer counts closed issues or shows assignees with only closed issues.
 
 ## [3.0.0] - 2026-12-25

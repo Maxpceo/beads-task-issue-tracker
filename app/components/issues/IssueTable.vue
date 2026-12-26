@@ -659,7 +659,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                   <template v-else-if="col.id === 'assignee'">
                     <div v-if="group.epic.assignee?.trim()" class="whitespace-normal text-xs leading-tight text-foreground" :title="group.epic.assignee">
                       <div class="break-all font-mono">{{ ownerLabel(group.epic.assignee) }}</div>
-                      <div class="text-[11px]" :class="leaseState(group.epic, claimNow) === 'expired' ? 'text-amber-800 dark:text-amber-400' : 'text-foreground'">
+                      <div class="text-[11px]" :class="leaseState(group.epic, claimNow) === 'expired' ? 'text-signal-attention' : 'text-signal-neutral'">
                         {{ leaseText(group.epic) }}
                       </div>
                     </div>
@@ -818,7 +818,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                     <template v-else-if="col.id === 'assignee'">
                       <div v-if="child.assignee?.trim()" class="whitespace-normal text-xs leading-tight text-foreground" :title="child.assignee">
                         <div class="break-all font-mono">{{ ownerLabel(child.assignee) }}</div>
-                        <div class="text-[11px]" :class="leaseState(child, claimNow) === 'expired' ? 'text-amber-800 dark:text-amber-400' : 'text-foreground'">
+                        <div class="text-[11px]" :class="leaseState(child, claimNow) === 'expired' ? 'text-signal-attention' : 'text-signal-neutral'">
                           {{ leaseText(child) }}
                         </div>
                       </div>
@@ -931,7 +931,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
                   <template v-else-if="col.id === 'assignee'">
                     <div v-if="issue.assignee?.trim()" class="whitespace-normal text-xs leading-tight text-foreground" :title="issue.assignee">
                       <div class="break-all font-mono">{{ ownerLabel(issue.assignee) }}</div>
-                      <div class="text-[11px]" :class="leaseState(issue, claimNow) === 'expired' ? 'text-amber-800 dark:text-amber-400' : 'text-foreground'">
+                      <div class="text-[11px]" :class="leaseState(issue, claimNow) === 'expired' ? 'text-signal-attention' : 'text-signal-neutral'">
                         {{ leaseText(issue) }}
                       </div>
                     </div>
@@ -1045,7 +1045,7 @@ const { focusedId, setFocused, handleKeydown, isFocused } = useKeyboardNavigatio
               <template v-else-if="col.id === 'assignee'">
                 <div v-if="issue.assignee?.trim()" class="whitespace-normal text-xs leading-tight text-foreground" :title="issue.assignee">
                   <div class="break-all font-mono">{{ ownerLabel(issue.assignee) }}</div>
-                  <div class="text-[11px]" :class="leaseState(issue, claimNow) === 'expired' ? 'text-amber-800 dark:text-amber-400' : 'text-foreground'">
+                  <div class="text-[11px]" :class="leaseState(issue, claimNow) === 'expired' ? 'text-signal-attention' : 'text-signal-neutral'">
                     {{ leaseText(issue) }}
                   </div>
                 </div>

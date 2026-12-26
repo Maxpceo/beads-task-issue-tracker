@@ -49,6 +49,20 @@ it.each(['flat', 'collapsed', 'expanded'])('marks retained waits in the %s table
   expect(table.textContent).toContain('other-1')
   expect(card.textContent).toContain('Open: 1 of 2')
   expect(root.textContent).not.toContain('Unverified')
+  expect(table.querySelector('.lucide-link-2')).not.toBeNull()
+  expect(card.querySelector('.lucide-user-round')).not.toBeNull()
+  expect(card.textContent).toContain('Human approval')
+  expect(card.querySelector('article p:last-of-type')?.classList.contains('text-signal-neutral')).toBe(true)
+  issue.value = { ...task, gates: [
+    { id: 'g3', kind: 'gh:pr', status: 'open', target: 'long-project-name/pull/42' },
+    { id: 'g4', kind: 'human', status: 'open' },
+  ] }
+  await nextTick()
+  const waits = table.querySelector('.lucide-user-round')!.parentElement!
+  expect(waits.textContent?.trim().startsWith('Approval')).toBe(true)
+  expect(waits.textContent).toContain('+1')
+  expect(waits.title).toContain('long-project-name/pull/42')
+  issue.value = task
   for (const gates of [[{ ...task.gates![0]!, target: 'other-2' }], []]) {
     issue.value = { ...issue.value, gatesStale: true }
     await nextTick()

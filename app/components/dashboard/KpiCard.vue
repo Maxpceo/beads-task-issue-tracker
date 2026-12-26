@@ -19,6 +19,7 @@ defineEmits<{
 
 const { currentTheme } = useTheme()
 const isNeon = computed(() => currentTheme.value.id === 'neon')
+const indicator = computed(() => props.value === 0 || props.value === null ? undefined : props.color)
 
 // Parse a CSS color string to extract RGB for rgba()
 const parseColorToRgb = (color: string): string | null => {
@@ -43,7 +44,7 @@ const parseColorToRgb = (color: string): string | null => {
 
 const neonStyle = computed(() => {
   if (!isNeon.value) return {}
-  const rgb = props.color ? parseColorToRgb(props.color) : '224, 224, 232' // foreground neutral
+  const rgb = indicator.value ? parseColorToRgb(indicator.value) : '224, 224, 232' // foreground neutral
   if (!rgb) return {}
   return {
     background: `rgba(${rgb}, 0.08)`,
@@ -54,8 +55,8 @@ const neonStyle = computed(() => {
 
 const neonTitleStyle = computed(() => {
   if (!isNeon.value) return {}
-  if (props.color) return { color: props.color, opacity: 0.6 }
-  return { opacity: 0.5 }
+  if (indicator.value) return { color: indicator.value, opacity: 0.6 }
+  return {}
 })
 </script>
 
@@ -76,12 +77,12 @@ const neonTitleStyle = computed(() => {
       >
         <div
           class="text-[9px] uppercase tracking-wide mb-0.5 whitespace-nowrap"
-          :class="isNeon && color ? '' : 'text-muted-foreground'"
+          :class="isNeon && indicator ? '' : 'text-signal-neutral'"
           :style="neonTitleStyle"
         >
           {{ title }}
         </div>
-        <div class="text-lg font-bold" :style="color ? { color } : {}">
+        <div class="text-lg font-bold" :style="{ color: indicator ?? (value === 0 ? 'var(--signal-neutral)' : undefined) }">
           {{ value ?? '—' }}
         </div>
       </button>
@@ -103,12 +104,12 @@ const neonTitleStyle = computed(() => {
   >
     <div
       class="text-[9px] uppercase tracking-wide mb-0.5 whitespace-nowrap"
-      :class="isNeon && color ? '' : 'text-muted-foreground'"
+      :class="isNeon && indicator ? '' : 'text-signal-neutral'"
       :style="neonTitleStyle"
     >
       {{ title }}
     </div>
-    <div class="text-lg font-bold" :style="color ? { color } : {}">
+    <div class="text-lg font-bold" :style="{ color: indicator ?? (value === 0 ? 'var(--signal-neutral)' : undefined) }">
       {{ value ?? '—' }}
     </div>
   </button>

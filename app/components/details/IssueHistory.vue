@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { ArrowRightLeft, MessageSquare, Pencil } from 'lucide-vue-next'
+import { ArrowRightLeft, MessageSquare, Pencil, Plus, RotateCw, Tag, UserCheck } from 'lucide-vue-next'
 import type { Issue } from '~/types/issue'
 import type { useIssueHistory } from '~/composables/useIssueHistory'
 import { ownerLabels } from '~/utils/owners'
@@ -78,6 +78,10 @@ function display(value: unknown) {
         <span class="absolute -start-3 grid size-6 place-items-center rounded-full bg-muted">
           <MessageSquare v-if="entry.type === 'comment'" class="size-3" />
           <ArrowRightLeft v-else-if="entry.changes.some(c => c.field === 'assignee')" class="size-3" />
+          <RotateCw v-else-if="entry.type === 'lease_rearmed'" class="size-3" />
+          <UserCheck v-else-if="entry.type === 'claimed'" class="size-3" />
+          <Tag v-else-if="entry.type === 'label_added' || entry.type === 'label_removed' || entry.changes.some(c => c.field === 'labels')" class="size-3" />
+          <Plus v-else-if="entry.type === 'created'" class="size-3" />
           <Pencil v-else class="size-3" />
         </span>
         <div class="flex flex-wrap justify-between gap-x-2">
