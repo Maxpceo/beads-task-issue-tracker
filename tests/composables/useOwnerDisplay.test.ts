@@ -26,7 +26,7 @@ it('re-evaluates task claims on one deadline timer and after wake without any re
     window.dispatchEvent(new Event('focus'))
     await nextTick()
     expect(host.textContent).toBe('2')
-    expect(vi.getTimerCount()).toBe(0)
+    expect(vi.getTimerCount()).toBe(1) // Local midnight remains scheduled.
   } finally {
     app.unmount()
     vi.useRealTimers()
@@ -60,7 +60,7 @@ it('shares the claim timer with due and return instants and reschedules an exter
     expect(host.textContent).toBe('40')
     await vi.advanceTimersByTimeAsync(20)
     expect(host.textContent).toBe('60')
-    expect(vi.getTimerCount()).toBe(0)
+    expect(vi.getTimerCount()).toBe(1) // Local midnight remains scheduled.
   } finally {
     app.unmount()
     vi.useRealTimers()

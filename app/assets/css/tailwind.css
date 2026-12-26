@@ -23,6 +23,12 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-signal-active: var(--signal-active);
+  --color-signal-neutral: var(--signal-neutral);
+  --color-signal-free: var(--signal-free);
+  --color-signal-attention: var(--signal-attention);
+  --color-signal-overdue: var(--signal-overdue);
+  --color-signal-return: var(--signal-return);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -374,6 +380,13 @@
 
 /* Light mode - VSCode light theme */
 :root {
+  /* Operational indicators are independent of customizable task badges. */
+  --signal-active: #075b85;
+  --signal-neutral: #545a62;
+  --signal-free: #126444;
+  --signal-attention: #794800;
+  --signal-overdue: #a01a23;
+  --signal-return: #63409c;
   --background: #ffffff;
   --foreground: #1e1e1e;
   --card: #f3f3f3;
@@ -410,6 +423,12 @@
 
 /* Dark mode - VSCode dark theme */
 .dark {
+  --signal-active: #82d8ff;
+  --signal-neutral: #b6b9c0;
+  --signal-free: #73dbaa;
+  --signal-attention: #f7c665;
+  --signal-overdue: #ffa19b;
+  --signal-return: #c7afff;
   --background: #1e1e1e;
   --foreground: #d4d4d4;
   --card: #252526;

@@ -10,6 +10,7 @@ const sizes: Record<string, [number, number]> = {
   createdAt: [148, 96], updatedAt: [148, 96], commentCount: [148, 64],
 }
 const MAX_WIDTH = 32_767
+const initialWidth = (id: string) => sizes[id]?.[0] ?? 120
 const minWidth = (id: string) => sizes[id]?.[1] ?? 64
 const clamp = (id: string, value: number) => Math.round(Math.max(minWidth(id), Math.min(MAX_WIDTH, value)))
 
@@ -67,6 +68,7 @@ export function useIssueTableLayout(columns: Ref<ColumnConfig[]>, multiSelect: R
     current: number
     scroll: number
     scale: number
+    titleWidth?: number
     extent: number
     frozen: Record<string, string>
   }>()
@@ -75,23 +77,33 @@ export function useIssueTableLayout(columns: Ref<ColumnConfig[]>, multiSelect: R
   const layout = computed(() => {
     const result: Record<string, number> = {}
     let total = multiSelect.value ? 40 : 0
-    // Reserve the initial widths to the right of Title. Otherwise dragging a
-    // later divider would just shrink Title and the divider would not move.
-    let available = width.value - total
-    let afterTitle = false
+    // Reserve saved widths, but don't reflow around the moving divider until release.
+    let preferred = total
+    let paddedCount = 0
     for (const { id } of displayColumns.value) {
-      const initial = sizes[id]?.[0] ?? 120
       const saved = widths.value?.[id]
+      if (Number.isFinite(saved)) preferred += clamp(id, saved!)
+      else {
+        preferred += initialWidth(id)
+        if (id !== 'pinned') paddedCount++
+      }
+    }
+    const deficit = width.value > 0 ? Math.max(0, preferred - width.value) : 0
+    const trim = paddedCount ? Math.min(8, Math.ceil(deficit / paddedCount)) : 0
+    for (const { id } of displayColumns.value) {
+      const saved = widths.value?.[id]
+      // Match the reduction from 8px to 4px on each side. Pins are already compact.
+      const initial = initialWidth(id) - (id === 'pinned' ? 0 : trim)
       const size = drag.value?.id === id ? drag.value.current
         : Number.isFinite(saved) ? clamp(id, saved!) : initial
       result[id] = size
       total += size
-      if (id === 'title') afterTitle = true
-      else available -= afterTitle ? initial : size
     }
-    if (afterTitle && drag.value?.id !== 'title' && !Number.isFinite(widths.value?.title)) {
-      const auto = clamp('title', Math.max(sizes.title![0], available))
-      total += auto - result.title!
+    if (result.title && width.value > 0 && drag.value?.id !== 'title' && !Number.isFinite(widths.value?.title)) {
+      // Keep later dividers under the pointer; reflow once the resize is committed.
+      // Leave room for a date and its icon even when the full column set needs scrolling.
+      const auto = drag.value?.titleWidth ?? clamp('title', Math.max(160, Math.floor(width.value) - (total - result.title)))
+      total += auto - result.title
       result.title = auto
     }
     // Leave room to reach the scrollable columns even after zooming or resizing.
@@ -107,7 +119,7 @@ export function useIssueTableLayout(columns: Ref<ColumnConfig[]>, multiSelect: R
         left += size
       }
     }
-    return { sizes: result, total, frozen }
+    return { sizes: result, total, frozen, cellPadding: 8 - trim / 2 }
   })
 
   function save(id: string, size: number) {
@@ -124,6 +136,7 @@ export function useIssueTableLayout(columns: Ref<ColumnConfig[]>, multiSelect: R
       scroll: viewport.value?.scrollLeft ?? 0,
       extent: viewport.value?.scrollWidth ?? layout.value.total,
       frozen: layout.value.frozen,
+      titleWidth: layout.value.sizes.title,
     }
   }
   function moveResize(event: PointerEvent) {

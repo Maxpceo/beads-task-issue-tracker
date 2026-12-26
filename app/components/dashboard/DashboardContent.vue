@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Check, CircleHelp, ClockAlert, GitMerge, TriangleAlert } from 'lucide-vue-next'
 import type { MergeSlot } from '~/utils/bd-api'
 import type { groupOwners } from '~/utils/owners'
 import { useOwnerDisplay } from '~/composables/useOwnerDisplay'
@@ -73,20 +74,23 @@ const isReadyCollapsed = useProjectStorage('readyCollapsed', true)
     <!-- KPI cards (hidden in desktop scrollable section where KPIs are in the fixed section) -->
     <TooltipProvider v-if="!hideKpis">
       <div :class="['flex flex-wrap p-0.5 -m-0.5', kpiGridCols === 5 ? 'gap-1.5' : 'gap-3']">
-        <KpiCard :title="t('dashboard.kpi.workflow')" :value="stats.workflow" color="var(--color-status-deferred)" :active="activeKpiFilter === 'workflow'" :tooltip="t('dashboard.kpi.tooltip.workflow')" @click="emit('kpi-click', 'workflow')" />
-        <KpiCard :title="t('dashboard.kpi.ready')" :value="stats.ready" color="var(--color-status-open)" :active="activeKpiFilter === 'ready'" :tooltip="t('dashboard.kpi.tooltip.ready')" @click="emit('kpi-click', 'ready')" />
-        <KpiCard :title="t('dashboard.kpi.inProgress')" :value="stats.inProgress" color="var(--color-status-in-progress)" :active="activeKpiFilter === 'in_progress'" :tooltip="t('dashboard.kpi.tooltip.inProgress')" @click="emit('kpi-click', 'in_progress')" />
-        <KpiCard :title="t('dashboard.kpi.inReview')" :value="stats.inReview" color="var(--color-status-inreview)" :active="activeKpiFilter === 'in_review'" :tooltip="t('dashboard.kpi.tooltip.inReview')" @click="emit('kpi-click', 'in_review')" />
-        <KpiCard :title="t('dashboard.kpi.blocked')" :value="stats.blocked" color="var(--color-status-blocked)" :active="activeKpiFilter === 'blocked'" :tooltip="t('dashboard.kpi.tooltip.blocked')" @click="emit('kpi-click', 'blocked')" />
-        <KpiCard :title="t('dashboard.kpi.deferred')" :value="stats.deferred" color="var(--color-status-deferred)" :active="activeKpiFilter === 'deferred'" :tooltip="t('dashboard.kpi.tooltip.deferred')" @click="emit('kpi-click', 'deferred')" />
-        <KpiCard :title="t('dashboard.kpi.done')" :value="stats.closed" color="var(--color-status-closed)" :active="activeKpiFilter === 'done'" :tooltip="t('dashboard.kpi.tooltip.done')" @click="emit('kpi-click', 'done')" />
+        <KpiCard :title="t('dashboard.kpi.workflow')" :value="stats.workflow" color="var(--signal-attention)" :active="activeKpiFilter === 'workflow'" :tooltip="t('dashboard.kpi.tooltip.workflow')" @click="emit('kpi-click', 'workflow')" />
+        <KpiCard :title="t('dashboard.kpi.ready')" :value="stats.ready" color="var(--signal-active)" :active="activeKpiFilter === 'ready'" :tooltip="t('dashboard.kpi.tooltip.ready')" @click="emit('kpi-click', 'ready')" />
+        <KpiCard :title="t('dashboard.kpi.inProgress')" :value="stats.inProgress" color="var(--signal-free)" :active="activeKpiFilter === 'in_progress'" :tooltip="t('dashboard.kpi.tooltip.inProgress')" @click="emit('kpi-click', 'in_progress')" />
+        <KpiCard :title="t('dashboard.kpi.inReview')" :value="stats.inReview" color="var(--signal-return)" :active="activeKpiFilter === 'in_review'" :tooltip="t('dashboard.kpi.tooltip.inReview')" @click="emit('kpi-click', 'in_review')" />
+        <KpiCard :title="t('dashboard.kpi.blocked')" :value="stats.blocked" color="var(--signal-overdue)" :active="activeKpiFilter === 'blocked'" :tooltip="t('dashboard.kpi.tooltip.blocked')" @click="emit('kpi-click', 'blocked')" />
+        <KpiCard :title="t('dashboard.kpi.deferred')" :value="stats.deferred" color="var(--signal-attention)" :active="activeKpiFilter === 'deferred'" :tooltip="t('dashboard.kpi.tooltip.deferred')" @click="emit('kpi-click', 'deferred')" />
+        <KpiCard :title="t('dashboard.kpi.done')" :value="stats.closed" color="var(--signal-neutral)" :active="activeKpiFilter === 'done'" :tooltip="t('dashboard.kpi.tooltip.done')" @click="emit('kpi-click', 'done')" />
         <KpiCard :title="t('dashboard.kpi.all')" :value="stats.total" :active="activeKpiFilter === 'total'" :tooltip="t('dashboard.kpi.tooltip.all')" @click="emit('kpi-click', 'total')" />
       </div>
     </TooltipProvider>
 
-    <button class="flex w-full flex-wrap justify-between gap-1 rounded border p-2 text-xs font-semibold hover:bg-accent aria-pressed:ring-2 focus-visible:ring-2" :aria-pressed="overdueOnly" @click="emit('overdue')">
-      <span>{{ $t('dates.overdue') }}</span>
-      <span>{{ overdueCount }} {{ overduePartial ? $t('owners.partial') : '' }}</span>
+    <button class="flex w-full flex-wrap items-center justify-between gap-1 rounded border p-2 text-xs font-semibold hover:bg-accent aria-pressed:ring-2 focus-visible:ring-2"
+      :class="{ 'bg-signal-overdue/10': overdueCount > 0 }" :aria-pressed="overdueOnly" @click="emit('overdue')">
+      <ClockAlert class="size-3.5" :class="overdueCount > 0 ? 'text-signal-overdue' : 'text-signal-neutral'" aria-hidden="true" />
+      <span class="mr-auto">{{ $t('dates.overdue') }}</span>
+      <span :class="overdueCount > 0 ? 'text-signal-overdue' : 'text-signal-neutral'">{{ overdueCount }}</span>
+      <span v-if="overduePartial" class="text-signal-attention"><TriangleAlert aria-hidden="true" class="inline size-3" /> {{ $t('owners.partial') }}</span>
     </button>
     <section class="space-y-2 text-xs text-foreground">
       <button class="flex w-full items-center gap-2 text-foreground hover:underline" :aria-expanded="!isOwnersCollapsed" @click="isOwnersCollapsed = !isOwnersCollapsed">
@@ -95,18 +99,29 @@ const isReadyCollapsed = useProjectStorage('readyCollapsed', true)
         <span class="ml-auto">{{ partial ? $t('owners.partial') : `(${owners.length})` }}</span>
       </button>
       <div v-show="!isOwnersCollapsed">
-        <button v-if="slot.state === 'held'" class="flex w-full items-center justify-between gap-2 rounded bg-primary/10 px-2 py-2 text-foreground hover:underline" :title="slot.holder" @click="emit('owner', slot.holder)">
-          <span>{{ $t('owners.slot') }}</span><span class="break-all font-mono">{{ label(slot.holder) }}</span>
+        <button v-if="slot.state === 'held'" class="flex w-full flex-wrap items-center justify-between gap-1 rounded bg-signal-active/10 p-2 hover:underline aria-pressed:ring-2 focus-visible:ring-2"
+          :title="slot.holder" :aria-pressed="assignees.includes(slot.holder)" @click="emit('owner', slot.holder)">
+          <span class="flex items-center gap-1"><GitMerge class="size-3.5 text-signal-active" aria-hidden="true" />{{ $t('owners.slot') }}</span>
+          <span class="break-all font-semibold text-signal-active">{{ $t('owners.held') }} · <span class="font-mono">{{ label(slot.holder) }}</span></span>
         </button>
-        <p v-else class="rounded bg-muted p-2" :class="{ 'font-semibold': slot.state === 'error' }">{{ $t('owners.slot') }}: {{ $t(`owners.${slot.state}`) }}</p>
+        <p v-else class="flex flex-wrap items-center gap-1 rounded p-2" :class="{
+          'bg-signal-free/10 text-signal-free': slot.state === 'free',
+          'bg-signal-attention/10 text-signal-attention': slot.state === 'error',
+          'bg-muted text-signal-neutral': slot.state === 'loading' || slot.state === 'missing',
+        }">
+          <TriangleAlert v-if="slot.state === 'error'" class="size-3.5" aria-hidden="true" />
+          <GitMerge v-else class="size-3.5" aria-hidden="true" />
+          <span class="mr-auto text-foreground">{{ $t('owners.slot') }}</span>
+          <span class="font-semibold">{{ $t(`owners.${slot.state}`) }}</span>
+        </p>
         <button v-for="owner in owners" :key="owner.name" class="block w-full border-b px-2 py-2 text-left hover:bg-accent aria-pressed:bg-accent" :aria-pressed="assignees.includes(owner.name)" :title="owner.name" @click="emit('owner', owner.name)">
           <span class="flex justify-between gap-2">
             <span class="break-all font-mono">{{ label(owner.name) }}</span>
             <span class="shrink-0 text-foreground">{{ $t('owners.tasks', { count: owner.total }) }}</span>
           </span>
-          <span v-if="owner.expired" class="block text-amber-800 dark:text-amber-400">{{ $t('owners.expiredCount', { count: owner.expired, total: owner.total }) }}</span>
-          <span v-if="owner.unknown" class="block text-foreground">{{ $t('owners.unknownCount', { count: owner.unknown }) }}</span>
-          <span v-if="!partial && !owner.expired && !owner.unknown" class="text-foreground">{{ $t('owners.valid') }}</span>
+          <span v-if="owner.expired" class="block text-signal-attention"><ClockAlert class="inline size-3" aria-hidden="true" /> {{ $t('owners.expiredCount', { count: owner.expired, total: owner.total }) }}</span>
+          <span v-if="owner.unknown" class="block text-signal-neutral"><CircleHelp class="inline size-3" aria-hidden="true" /> {{ $t('owners.unknownCount', { count: owner.unknown }) }}</span>
+          <span v-if="!partial && !owner.expired && !owner.unknown" class="text-signal-neutral"><Check class="inline size-3" aria-hidden="true" /> {{ $t('owners.valid') }}</span>
         </button>
         <p v-if="owners.length" class="pt-2 text-foreground">{{ $t('owners.hint') }}</p>
       </div>

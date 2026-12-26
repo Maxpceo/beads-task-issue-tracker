@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Highlights
+
+- **Keep your scroll position when an issue refreshes** — opening a different issue starts at the top.
+- **Spot overdue tasks and approval requests more easily** — clearer icons and stronger contrast help distinguish task states.
+- **Fit more columns beside an open issue** — the table adapts without hiding fields or overriding saved widths.
+
+### Fixed
+
+- Reduced empty Gate sections to a single row and made full timestamps available on hover over compact dates.
+- Grouped history by day and made assignee changes and before-and-after values easier to compare.
+- Made selected rows easier to distinguish from hovered rows and toned down zero counts on the dashboard.
+
 ## [3.0.1] - 2026-12-25
 
 ### Highlights

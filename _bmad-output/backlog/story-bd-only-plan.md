@@ -3,7 +3,7 @@ title: 'zhnl — оставить только bd без автоматичес�
 type: refactor
 ticket: 1
 created: '2026-12-21'
-status: built
+status: done
 baseline_revision: '3ca555566457c5dcff0fd601b4f1a4df810853f8'
 route: full
 route_source: auto

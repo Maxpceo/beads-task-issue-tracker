@@ -44,7 +44,7 @@ The app watches the project's `.beads` directory for changes made by AI agents o
 
 ### Issue history
 
-Open **History** in an issue to see `bd history ID --events` alongside `bd comments ID`. Expand a change to compare reported fields. Missing patch keys are not deletions. The author is the event actor, not the commit author. Events with matching timestamps have no known relative order.
+Open **History** in an issue to see `bd history ID --events` alongside `bd comments ID`, grouped by local day. Expand a change to compare reported fields. Missing patch keys are not deletions. The author is the event actor, not the commit author. Events with matching timestamps have no known relative order.
 
 **Assignments** follows `bd history ID` versions. Consecutive snapshots with the same assignee form one period; unassigning or switching ends it. Returning to a previous assignee starts another period. These are not work durations. The current assignee comes from the card. Click a shortened identifier to copy its full value.
 
@@ -52,7 +52,7 @@ History reads are on demand. Return to **Card** without losing a draft, then reo
 
 ### Deadlines and deferral
 
-In **Dates**, choose a shortcut or enter a local date and time. Deadlines are independent of deferral. Defer until a future time, defer indefinitely, or return to `open` early. Deferring ends an active claim; Tracker does not reclaim the issue. If the status or assignee changes while you edit, the form keeps your draft and asks you to confirm deferral again. A timed return is confirmed by bd, not by the clock alone. If verification fails, refresh before retrying.
+In **Dates**, choose a shortcut or enter a local date and time. Hover over a compact date to see its full timestamp and UTC offset. Deadlines are independent of deferral. Defer until a future time, defer indefinitely, or return to `open` early. Deferring ends an active claim; Tracker does not reclaim the issue. If the status or assignee changes while you edit, the form keeps your draft and asks you to confirm deferral again. A timed return is confirmed by bd, not by the clock alone. If verification fails, refresh before retrying.
 
 **Overdue** replaces the current filters with the dashboard’s matching tasks, including deferred tasks but not closed ones. The count updates as deadlines pass; partial results are marked.
 
@@ -60,7 +60,7 @@ In **Dates**, choose a shortcut or enter a local date and time. Deadlines are in
 
 The table summarizes open Gate conditions under the task title. Details show the linked IDs, states, reasons and targets separately from ordinary blockers. Create a `human` wait with a reason, a `timer` in positive whole seconds, or `gh:run`, `gh:pr` and `bead` waits with a target ID. An expired timer can still be open. Opening or refreshing a task never runs a Gate check or contacts GitHub.
 
-**Preview project check** explicitly runs `bd gate check --dry-run` (project scope, limit 100) and may contact GitHub. Confirmation runs the check again, including other tasks; the outcome can change. Preview counts are not closures. Human approval targets one open Gate only. Closing an automatic Gate manually bypasses its condition, requires confirmation and saves the reason in bd. After a write, Tracker rereads tasks and Ready. If the result is uncertain, refresh before retrying.
+When there are no waits, open **Gate actions** (⋯) to refresh or preview a project check. **Preview project check** explicitly runs `bd gate check --dry-run` (project scope, limit 100) and may contact GitHub. Confirmation runs the check again, including other tasks; the outcome can change. Preview counts are not closures. Human approval targets one open Gate only. Closing an automatic Gate manually bypasses its condition, requires confirmation and saves the reason in bd. After a write, Tracker rereads tasks and Ready. If the result is uncertain, refresh before retrying.
 
 ### Core
 

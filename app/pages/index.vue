@@ -443,6 +443,8 @@ const {
 
 const historyControls = useIssueHistory(beadsPath, selectedIssue)
 const showCard = computed(() => historyControls.state.tab === 'card')
+// A new card needs a fresh viewport; polling the same ID must preserve its position.
+const previewKey = computed(() => JSON.stringify([beadsPath.value, selectedIssue.value?.id]))
 watch([isCreatingNew, isEditMode], () => historyControls.open('card'), { flush: 'sync' })
 
 const leftSidebarStateBeforeEdit = ref<boolean | null>(null)
@@ -1142,13 +1144,13 @@ watch(
             <div v-if="stats" class="space-y-4 mt-6">
               <TooltipProvider>
                 <div class="flex flex-wrap gap-1.5 p-0.5 -m-0.5">
-                  <KpiCard :title="t('dashboard.kpi.workflow')" :value="stats.workflow" color="var(--color-status-deferred)" :active="activeKpiFilter === 'workflow'" :tooltip="t('dashboard.kpi.tooltip.workflow')" @click="handleKpiClick('workflow')" />
-                  <KpiCard :title="t('dashboard.kpi.ready')" :value="stats.ready" color="var(--color-status-open)" :active="activeKpiFilter === 'ready'" :tooltip="t('dashboard.kpi.tooltip.ready')" @click="handleKpiClick('ready')" />
-                  <KpiCard :title="t('dashboard.kpi.inProgress')" :value="stats.inProgress" color="var(--color-status-in-progress)" :active="activeKpiFilter === 'in_progress'" :tooltip="t('dashboard.kpi.tooltip.inProgress')" @click="handleKpiClick('in_progress')" />
-                  <KpiCard :title="t('dashboard.kpi.inReview')" :value="stats.inReview" color="var(--color-status-inreview)" :active="activeKpiFilter === 'in_review'" :tooltip="t('dashboard.kpi.tooltip.inReview')" @click="handleKpiClick('in_review')" />
-                  <KpiCard :title="t('dashboard.kpi.blocked')" :value="stats.blocked" color="var(--color-status-blocked)" :active="activeKpiFilter === 'blocked'" :tooltip="t('dashboard.kpi.tooltip.blocked')" @click="handleKpiClick('blocked')" />
-                  <KpiCard :title="t('dashboard.kpi.deferred')" :value="stats.deferred" color="var(--color-status-deferred)" :active="activeKpiFilter === 'deferred'" :tooltip="t('dashboard.kpi.tooltip.deferred')" @click="handleKpiClick('deferred')" />
-                  <KpiCard :title="t('dashboard.kpi.done')" :value="stats.closed" color="var(--color-status-closed)" :active="activeKpiFilter === 'done'" :tooltip="t('dashboard.kpi.tooltip.done')" @click="handleKpiClick('done')" />
+                  <KpiCard :title="t('dashboard.kpi.workflow')" :value="stats.workflow" color="var(--signal-attention)" :active="activeKpiFilter === 'workflow'" :tooltip="t('dashboard.kpi.tooltip.workflow')" @click="handleKpiClick('workflow')" />
+                  <KpiCard :title="t('dashboard.kpi.ready')" :value="stats.ready" color="var(--signal-active)" :active="activeKpiFilter === 'ready'" :tooltip="t('dashboard.kpi.tooltip.ready')" @click="handleKpiClick('ready')" />
+                  <KpiCard :title="t('dashboard.kpi.inProgress')" :value="stats.inProgress" color="var(--signal-free)" :active="activeKpiFilter === 'in_progress'" :tooltip="t('dashboard.kpi.tooltip.inProgress')" @click="handleKpiClick('in_progress')" />
+                  <KpiCard :title="t('dashboard.kpi.inReview')" :value="stats.inReview" color="var(--signal-return)" :active="activeKpiFilter === 'in_review'" :tooltip="t('dashboard.kpi.tooltip.inReview')" @click="handleKpiClick('in_review')" />
+                  <KpiCard :title="t('dashboard.kpi.blocked')" :value="stats.blocked" color="var(--signal-overdue)" :active="activeKpiFilter === 'blocked'" :tooltip="t('dashboard.kpi.tooltip.blocked')" @click="handleKpiClick('blocked')" />
+                  <KpiCard :title="t('dashboard.kpi.deferred')" :value="stats.deferred" color="var(--signal-attention)" :active="activeKpiFilter === 'deferred'" :tooltip="t('dashboard.kpi.tooltip.deferred')" @click="handleKpiClick('deferred')" />
+                  <KpiCard :title="t('dashboard.kpi.done')" :value="stats.closed" color="var(--signal-neutral)" :active="activeKpiFilter === 'done'" :tooltip="t('dashboard.kpi.tooltip.done')" @click="handleKpiClick('done')" />
                   <KpiCard :title="t('dashboard.kpi.all')" :value="stats.total" :active="activeKpiFilter === 'total'" :tooltip="t('dashboard.kpi.tooltip.all')" @click="handleKpiClick('total')" />
                 </div>
               </TooltipProvider>
@@ -1344,7 +1346,7 @@ watch(
           </div>
 
           <!-- Preview mode: ScrollArea pour le contenu -->
-          <ScrollArea v-else v-show="showCard" class="flex-1 min-h-0">
+          <ScrollArea v-else v-show="showCard" :key="previewKey" class="flex-1 min-h-0">
             <div class="p-4">
               <div v-if="selectedIssue">
                 <IssuePreview
@@ -1364,7 +1366,6 @@ watch(
                   @remove-relation="confirmRemoveRelation"
                 />
                 <CommentSection
-                  :key="JSON.stringify([beadsPath, selectedIssue.id])"
                   class="mt-3"
                   :comments="selectedIssue.comments || []"
                   :incomplete="selectedIssue.commentsIncomplete"
@@ -1545,7 +1546,7 @@ watch(
         </div>
 
         <!-- Preview mode: ScrollArea pour le contenu -->
-        <ScrollArea v-else v-show="showCard" class="flex-1 min-h-0">
+        <ScrollArea v-else v-show="showCard" :key="previewKey" class="flex-1 min-h-0">
           <div class="p-4">
             <div v-if="selectedIssue">
               <IssuePreview
@@ -1565,7 +1566,6 @@ watch(
                 @remove-relation="confirmRemoveRelation"
               />
               <CommentSection
-                :key="JSON.stringify([beadsPath, selectedIssue.id])"
                 class="mt-3"
                 :comments="selectedIssue.comments || []"
                 :incomplete="selectedIssue.commentsIncomplete"
