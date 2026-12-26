@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.0.2] - 2026-12-26
+
 ### Highlights
 
 - **Keep your scroll position when an issue refreshes** — opening a different issue starts at the top.
